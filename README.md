@@ -66,6 +66,55 @@ ensure the hosting process can write to its parent directory. Back up the
 database before deployment and regularly thereafter. Do not run Flask's
 development server in production.
 
+### PythonAnywhere
+
+The app can run on PythonAnywhere using its WSGI configuration. Create a
+PythonAnywhere account and add a web app using **Manual configuration** with
+Python 3.13. Upload the project files to `/home/yourusername/puyet` (including
+`data/database.sqlite`, but not `.env`), then in a Bash console run:
+
+```bash
+mkvirtualenv --python=/usr/bin/python3.13 puyet-venv
+pip install -r /home/yourusername/puyet/requirements.txt
+```
+
+Create `/home/yourusername/puyet/.env` with production settings. Replace the
+username and generate a unique secret with
+`python -c "import secrets; print(secrets.token_hex(32))"`:
+
+```dotenv
+APP_ENV=production
+SECRET_KEY=replace-with-a-unique-random-secret
+COOKIE_SECURE=1
+DATABASE_PATH=/home/yourusername/puyet/data/database.sqlite
+```
+
+In the WSGI configuration file linked from the PythonAnywhere Web tab, set the
+project path and load the application's WSGI object:
+
+```python
+import sys
+
+path = "/home/yourusername/puyet"
+if path not in sys.path:
+    sys.path.insert(0, path)
+
+from wsgi import application
+```
+
+Set the web app's virtualenv to
+`/home/yourusername/.virtualenvs/puyet-venv`, then reload it. The public URL is
+`https://yourusername.pythonanywhere.com`.
+
+The bundled database has no teacher accounts. To create one, add
+`BOOTSTRAP_TEACHER_EMAIL`, `BOOTSTRAP_TEACHER_NAME`, and
+`BOOTSTRAP_TEACHER_PASSWORD` to `.env`, run
+`flask --app app create-teacher` from the project directory while the virtualenv
+is active, then remove those bootstrap settings from `.env`. Keep `.env` private
+and back up the database regularly. See the
+[PythonAnywhere Flask guide](https://help.pythonanywhere.com/pages/Flask/) for
+their current setup details.
+
 `data/database.sqlite` is not replaced when the application starts. The old
 Node JSON datastore (`data/database.json`) was not present in this workspace;
 therefore there was no JSON data file to convert. The SQLite database found
