@@ -75,6 +75,10 @@ def test_home_page_sets_csrf_and_security_headers(client):
     assert 'id="portal-login-screen" class="login-screen hidden"' in html
     assert "Back to Dashboard" in html
     assert "Class Record Calculator" in html
+    assert 'id="instructor-account-form"' in html
+    assert 'id="open-instructor-signup-btn"' in html
+    assert 'id="instructor-signup-form"' in html
+    assert 'id="instructor-requests-tbody"' in html
     assert "Python / Flask backend" in html
     assert "nonce-" in response.headers["Content-Security-Policy"]
     assert response.headers["X-Content-Type-Options"] == "nosniff"
@@ -166,6 +170,219 @@ def test_teacher_manages_student_sections_subjects_and_grades(client, applicatio
         ).fetchone()[0] == 1
 
 
+def test_teacher_can_create_instructor_accounts(client, application):
+    token = csrf_token(client)
+    authenticated = login(
+        client, token, "staff", "teacher@example.test", "TeacherPass123!"
+    )
+    assert authenticated.status_code == 200
+    token = authenticated.json["csrfToken"]
+
+    created = client.post(
+        "/api/teacher/instructors",
+        json={
+            "email": "  Second.Teacher@example.test ",
+            "fullName": "Second Teacher",
+            "password": "SecureTeacherPass123!",
+            "role": "admin",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert created.status_code == 201
+    assert created.json["id"] > 0
+    assert created.json["role"] == "teacher"
+    assert created.json["email"] == "second.teacher@example.test"
+    assert created.json["fullName"] == "Second Teacher"
+    assert "password" not in created.json
+
+    with sqlite3.connect(application.config["DATABASE"]) as db:
+        row = db.execute(
+            "SELECT role, username_or_email, password_hash FROM users WHERE id = ?",
+            (created.json["id"],),
+        ).fetchone()
+    assert row[0:2] == ("teacher", "second.teacher@example.test")
+    from app import verify_password
+
+    assert verify_password("SecureTeacherPass123!", row[2])
+
+    duplicate = client.post(
+        "/api/teacher/instructors",
+        json={
+            "email": "SECOND.TEACHER@example.test",
+            "fullName": "Duplicate Teacher",
+            "password": "SecureTeacherPass123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert duplicate.status_code == 409
+
+    invalid = client.post(
+        "/api/teacher/instructors",
+        json={
+            "email": "not-an-email",
+            "fullName": "Invalid Teacher",
+            "password": "short",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert invalid.status_code == 400
+
+    second_client = application.test_client()
+    second_token = csrf_token(second_client)
+    second_login = login(
+        second_client,
+        second_token,
+        "staff",
+        "second.teacher@example.test",
+        "SecureTeacherPass123!",
+    )
+    assert second_login.status_code == 200
+    assert second_login.json["user"]["role"] == "teacher"
+
+
+def test_instructor_signup_requests_require_staff_approval(client, application):
+    token = csrf_token(client)
+    first_request = client.post(
+        "/api/auth/instructor-requests",
+        json={
+            "email": "new.instructor@example.test",
+            "fullName": "New Instructor",
+            "password": "NewInstructorPass123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert first_request.status_code == 202
+    assert "after an instructor approves it" in first_request.json["message"]
+    assert client.get("/api/teacher/instructor-requests").status_code == 401
+
+    second_request = client.post(
+        "/api/auth/instructor-requests",
+        json={
+            "email": "rejected.instructor@example.test",
+            "fullName": "Rejected Instructor",
+            "password": "RejectedInstructorPass123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert second_request.status_code == 202
+
+    duplicate = client.post(
+        "/api/auth/instructor-requests",
+        json={
+            "email": "NEW.INSTRUCTOR@example.test",
+            "fullName": "Duplicate Instructor",
+            "password": "AnotherInstructorPass123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert duplicate.status_code == 409
+
+    with sqlite3.connect(application.config["DATABASE"]) as db:
+        pending = db.execute(
+            """
+            SELECT email, password_hash FROM instructor_signup_requests
+            WHERE email = ?
+            """,
+            ("new.instructor@example.test",),
+        ).fetchone()
+        assert db.execute(
+            "SELECT COUNT(*) FROM users WHERE username_or_email = ?",
+            ("new.instructor@example.test",),
+        ).fetchone()[0] == 0
+    from app import verify_password
+
+    assert pending[0] == "new.instructor@example.test"
+    assert "NewInstructorPass123!" not in pending[1]
+    assert verify_password("NewInstructorPass123!", pending[1])
+
+    authenticated = login(
+        client, token, "staff", "teacher@example.test", "TeacherPass123!"
+    )
+    assert authenticated.status_code == 200
+    token = authenticated.json["csrfToken"]
+    requests = client.get("/api/teacher/instructor-requests")
+    assert requests.status_code == 200
+    assert [item["email"] for item in requests.json["requests"]] == [
+        "new.instructor@example.test",
+        "rejected.instructor@example.test",
+    ]
+    assert all(
+        "password" not in item and "passwordHash" not in item
+        for item in requests.json["requests"]
+    )
+
+    first_request_id = requests.json["requests"][0]["id"]
+    approved = client.post(
+        f"/api/teacher/instructor-requests/{first_request_id}/approve",
+        headers={"X-CSRF-Token": token},
+    )
+    assert approved.status_code == 201
+    assert approved.json["role"] == "teacher"
+    duplicate_approval = client.post(
+        f"/api/teacher/instructor-requests/{first_request_id}/approve",
+        headers={"X-CSRF-Token": token},
+    )
+    assert duplicate_approval.status_code == 404
+
+    second_request_id = requests.json["requests"][1]["id"]
+    rejected = client.post(
+        f"/api/teacher/instructor-requests/{second_request_id}/reject",
+        headers={"X-CSRF-Token": token},
+    )
+    assert rejected.status_code == 200
+
+    with sqlite3.connect(application.config["DATABASE"]) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM instructor_signup_requests"
+        ).fetchone()[0] == 0
+        assert db.execute(
+            "SELECT COUNT(*) FROM users WHERE username_or_email = ?",
+            ("new.instructor@example.test",),
+        ).fetchone()[0] == 1
+        assert db.execute(
+            "SELECT COUNT(*) FROM users WHERE username_or_email = ?",
+            ("rejected.instructor@example.test",),
+        ).fetchone()[0] == 0
+
+    new_instructor = application.test_client()
+    new_token = csrf_token(new_instructor)
+    new_login = login(
+        new_instructor,
+        new_token,
+        "staff",
+        "new.instructor@example.test",
+        "NewInstructorPass123!",
+    )
+    assert new_login.status_code == 200
+
+
+def test_instructor_signup_requests_are_rate_limited(client):
+    token = csrf_token(client)
+    for _ in range(5):
+        response = client.post(
+            "/api/auth/instructor-requests",
+            json={
+                "email": "invalid",
+                "fullName": "Invalid Request",
+                "password": "LongEnoughPassword123!",
+            },
+            headers={"X-CSRF-Token": token},
+        )
+        assert response.status_code == 400
+
+    limited = client.post(
+        "/api/auth/instructor-requests",
+        json={
+            "email": "later@example.test",
+            "fullName": "Later Request",
+            "password": "LongEnoughPassword123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
+
+
 def test_student_only_sees_own_grades_and_cannot_use_teacher_api(client):
     token = csrf_token(client)
     teacher_login = login(
@@ -198,6 +415,21 @@ def test_student_only_sees_own_grades_and_cannot_use_teacher_api(client):
     assert response.json["user"]["role"] == "student"
     assert response.json["user"]["id"] == student_user_id
     assert client.get("/api/teacher/overview").status_code == 403
+    assert client.get("/api/teacher/instructor-requests").status_code == 403
+    create_instructor = client.post(
+        "/api/teacher/instructors",
+        json={
+            "email": "another.teacher@example.test",
+            "fullName": "Another Teacher",
+            "password": "TeacherPassword123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert create_instructor.status_code == 403
+    assert client.post(
+        "/api/teacher/instructor-requests/1/approve",
+        headers={"X-CSRF-Token": token},
+    ).status_code == 403
     assert client.get("/api/student/portal").json == {"grades": []}
 
 
