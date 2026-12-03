@@ -1,4 +1,5 @@
 # Student Grade Management System
+
 Live app: [kennethleansbaro.pythonanywhere.com](https://kennethleansbaro.pythonanywhere.com)
 
 The application backend has been migrated from Express to Flask. The current
@@ -51,8 +52,12 @@ flask --app app create-teacher
 ```
 
 The password is hashed using the same scrypt parameters and stored format as the
-former Node backend. Create student accounts from the teacher dashboard.
-Remove the bootstrap password from `.env` after account creation.
+former Node backend. Instructors can create student and additional instructor
+accounts from the dashboard. The Portal Login screen accepts instructor account
+requests, but an instructor or admin must approve each request before it becomes
+active. There is no student self-registration. The first instructor must still
+be provisioned with the CLI command above so someone can review requests. Remove
+the bootstrap password from `.env` after creating that initial account.
 
 Run the test suite with `python -m pytest`.
 

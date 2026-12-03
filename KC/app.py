@@ -2,6 +2,7 @@ import hashlib
 import hmac
 import math
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -18,6 +19,7 @@ ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 LOGIN_RATE_LIMIT = 10
 LOGIN_RATE_WINDOW_SECONDS = 15 * 60
+INSTRUCTOR_SIGNUP_RATE_LIMIT = 5
 
 
 def _env_flag(name, default=False):
@@ -111,6 +113,19 @@ def initialize_database(path):
             );
             CREATE INDEX IF NOT EXISTS idx_login_attempts_ip_time
                 ON login_attempts(ip_hash, attempted_at);
+            CREATE TABLE IF NOT EXISTS instructor_signup_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                full_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                requested_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS instructor_signup_attempts (
+                ip_hash TEXT NOT NULL,
+                attempted_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_instructor_signup_attempts_ip_time
+                ON instructor_signup_attempts(ip_hash, attempted_at);
             CREATE TABLE IF NOT EXISTS active_sessions (
                 session_id TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -173,6 +188,32 @@ def verify_password(password, stored_hash):
 def _normalize_role(role):
     normalized = (role or "").strip().lower()
     return "teacher" if normalized == "instructor" else normalized
+
+
+def _instructor_account_values(body):
+    email = body.get("email")
+    full_name = body.get("fullName")
+    password = body.get("password")
+    if (
+        not isinstance(email, str)
+        or not email.strip()
+        or not isinstance(full_name, str)
+        or not full_name.strip()
+        or not isinstance(password, str)
+        or len(password) < 8
+    ):
+        return None
+
+    email = email.strip().lower()
+    full_name = full_name.strip()
+    if (
+        len(email) > 254
+        or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+        or len(full_name) > 160
+        or len(password) > 1024
+    ):
+        return None
+    return email, full_name, password
 
 
 def _public_user(row):
@@ -734,6 +775,227 @@ def create_app(test_config=None):
         db.commit()
         return (
             jsonify(id=cursor.lastrowid, studentId=student_id, fullName=full_name),
+            201,
+        )
+
+    @app.post("/api/auth/instructor-requests")
+    def request_instructor_account():
+        now = int(time.time())
+        remote_addr = request.remote_addr or "unknown"
+        rate_key = hmac.new(
+            str(app.config["SECRET_KEY"]).encode("utf-8"),
+            remote_addr.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "DELETE FROM instructor_signup_attempts WHERE attempted_at < ?",
+            (now - LOGIN_RATE_WINDOW_SECONDS,),
+        )
+        recent = db.execute(
+            """
+            SELECT COUNT(*) AS attempt_count, MIN(attempted_at) AS oldest_attempt
+            FROM instructor_signup_attempts
+            WHERE ip_hash = ? AND attempted_at >= ?
+            """,
+            (rate_key, now - LOGIN_RATE_WINDOW_SECONDS),
+        ).fetchone()
+        if recent["attempt_count"] >= INSTRUCTOR_SIGNUP_RATE_LIMIT:
+            retry_after = max(
+                1,
+                recent["oldest_attempt"] + LOGIN_RATE_WINDOW_SECONDS - now,
+            )
+            db.commit()
+            response = jsonify(
+                message="Too many instructor account requests. Please try again later."
+            )
+            response.headers["Retry-After"] = str(retry_after)
+            return response, 429
+        db.execute(
+            "INSERT INTO instructor_signup_attempts (ip_hash, attempted_at) VALUES (?, ?)",
+            (rate_key, now),
+        )
+        db.commit()
+
+        values = _instructor_account_values(_json_body())
+        if values is None:
+            return (
+                jsonify(
+                    message="Enter a valid email, full name, and password between 8 and 1024 characters."
+                ),
+                400,
+            )
+        email, full_name, password = values
+        password_hash = hash_password(password)
+
+        db.execute("BEGIN IMMEDIATE")
+        existing_user = db.execute(
+            """
+            SELECT 1 FROM users
+            WHERE lower(coalesce(username_or_email, '')) = ?
+            LIMIT 1
+            """,
+            (email,),
+        ).fetchone()
+        existing_request = db.execute(
+            "SELECT 1 FROM instructor_signup_requests WHERE email = ? LIMIT 1",
+            (email,),
+        ).fetchone()
+        if existing_user or existing_request:
+            db.rollback()
+            return (
+                jsonify(message="An account or request already uses that email address."),
+                409,
+            )
+
+        db.execute(
+            """
+            INSERT INTO instructor_signup_requests
+                (email, full_name, password_hash, requested_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (email, full_name, password_hash, now),
+        )
+        db.commit()
+        return (
+            jsonify(
+                message=(
+                    "Your instructor account request was submitted. "
+                    "You can sign in after an instructor approves it."
+                )
+            ),
+            202,
+        )
+
+    @app.get("/api/teacher/instructor-requests")
+    @require_role("teacher", "admin")
+    def list_instructor_requests():
+        rows = get_db().execute(
+            """
+            SELECT id, email, full_name, requested_at
+            FROM instructor_signup_requests
+            ORDER BY requested_at, id
+            """
+        ).fetchall()
+        return jsonify(
+            requests=[
+                {
+                    "id": row["id"],
+                    "email": row["email"],
+                    "fullName": row["full_name"],
+                    "requestedAt": row["requested_at"],
+                }
+                for row in rows
+            ]
+        )
+
+    @app.post("/api/teacher/instructor-requests/<int:request_id>/approve")
+    @require_role("teacher", "admin")
+    def approve_instructor_request(request_id):
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        signup = db.execute(
+            """
+            SELECT email, full_name, password_hash
+            FROM instructor_signup_requests
+            WHERE id = ?
+            """,
+            (request_id,),
+        ).fetchone()
+        if signup is None:
+            db.rollback()
+            return jsonify(message="Instructor account request not found."), 404
+
+        existing = db.execute(
+            """
+            SELECT 1 FROM users
+            WHERE lower(coalesce(username_or_email, '')) = ?
+            LIMIT 1
+            """,
+            (signup["email"].lower(),),
+        ).fetchone()
+        if existing:
+            db.rollback()
+            return jsonify(message="An account already uses that email address."), 409
+
+        cursor = db.execute(
+            """
+            INSERT INTO users
+                (role, username_or_email, student_id, full_name, section_id, password_hash)
+            VALUES ('teacher', ?, NULL, ?, NULL, ?)
+            """,
+            (signup["email"], signup["full_name"], signup["password_hash"]),
+        )
+        db.execute(
+            "DELETE FROM instructor_signup_requests WHERE id = ?", (request_id,)
+        )
+        db.commit()
+        return (
+            jsonify(
+                id=cursor.lastrowid,
+                role="teacher",
+                email=signup["email"],
+                fullName=signup["full_name"],
+            ),
+            201,
+        )
+
+    @app.post("/api/teacher/instructor-requests/<int:request_id>/reject")
+    @require_role("teacher", "admin")
+    def reject_instructor_request(request_id):
+        db = get_db()
+        cursor = db.execute(
+            "DELETE FROM instructor_signup_requests WHERE id = ?", (request_id,)
+        )
+        db.commit()
+        if cursor.rowcount == 0:
+            return jsonify(message="Instructor account request not found."), 404
+        return jsonify(message="Instructor account request rejected.")
+
+    @app.post("/api/teacher/instructors")
+    @require_role("teacher", "admin")
+    def create_instructor():
+        values = _instructor_account_values(_json_body())
+        if values is None:
+            return (
+                jsonify(
+                    message="Enter a valid email, full name, and password between 8 and 1024 characters."
+                ),
+                400,
+            )
+        email, full_name, password = values
+        password_hash = hash_password(password)
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            """
+            SELECT 1 FROM users
+            WHERE lower(coalesce(username_or_email, '')) = ?
+            LIMIT 1
+            """,
+            (email,),
+        ).fetchone()
+        if existing:
+            db.rollback()
+            return jsonify(message="An account already uses that email address."), 409
+
+        cursor = db.execute(
+            """
+            INSERT INTO users
+                (role, username_or_email, student_id, full_name, section_id, password_hash)
+            VALUES ('teacher', ?, NULL, ?, NULL, ?)
+            """,
+            (email, full_name, password_hash),
+        )
+        db.commit()
+        return (
+            jsonify(
+                id=cursor.lastrowid,
+                role="teacher",
+                email=email,
+                fullName=full_name,
+            ),
             201,
         )
 
