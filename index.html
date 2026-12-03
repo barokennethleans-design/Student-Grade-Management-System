@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Student Grade Management System &amp; Class Record Tracker (MCO 2)</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-flex">
+      <div>
+        <p class="eyebrow">CpE 2 – Programming Logic and Design • Student Grade Management System</p>
+        <h1>Student Grade Management System &amp; Class Record Tracker</h1>
+        <p class="subtitle">
+          Weights: Quizzes 30% • Activities 20% • Midterm 20% • Final 30% • Passing Grade: 75%
+        </p>
+      </div>
+
+      <div class="auth-bar" id="auth-bar">
+        <div id="auth-signed-out" class="auth-controls">
+          <span class="auth-status" id="auth-status-text">Local Calculator Mode</span>
+          <button type="button" id="open-login-btn" class="btn btn-light">Portal Login</button>
+        </div>
+        <div id="auth-signed-in" class="auth-controls hidden">
+          <span class="auth-status" id="current-user-badge"></span>
+          <button type="button" id="logout-btn" class="btn btn-light">Logout</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <nav class="container mode-nav" aria-label="Workspace Navigation">
+    <button type="button" class="nav-tab active" data-view="calculator">Class Record Calculator</button>
+    <button type="button" class="nav-tab" data-view="teacher" id="nav-teacher-tab">Instructor Dashboard</button>
+    <button type="button" class="nav-tab" data-view="student" id="nav-student-tab">Student Portal</button>
+  </nav>
+
+  <div class="container api-banner" id="api-status-banner" role="status">
+    Storage / Backend Status: <strong id="api-status-label">Standalone HTML (localStorage)</strong>
+  </div>
+
+  <!-- VIEW 1: CLASS RECORD CALCULATOR -->
+  <main class="container main-grid view-section" id="view-calculator">
+    <section class="card form-card" aria-labelledby="form-heading">
+      <h2 id="form-heading">Add Student Record</h2>
+      <form id="grade-form" novalidate>
+        <div class="field">
+          <label for="student-name">Student Name</label>
+          <input type="text" id="student-name" name="studentName" placeholder="e.g., Kenneth Leans Baro" required />
+        </div>
+
+        <div class="field">
+          <label for="quiz-scores">Quiz Scores (comma-separated, 0–100)</label>
+          <input type="text" id="quiz-scores" name="quizScores" placeholder="e.g., 85, 90, 78, 92" required />
+          <small class="hint">At least one score; plain decimal numbers from 0 to 100.</small>
+        </div>
+
+        <div class="field">
+          <label for="activity-scores">Activity Scores (comma-separated, 0–100)</label>
+          <input type="text" id="activity-scores" name="activityScores" placeholder="e.g., 88, 94, 86" required />
+          <small class="hint">At least one score; plain decimal numbers from 0 to 100.</small>
+        </div>
+
+        <div class="field-row">
+          <div class="field">
+            <label for="midterm-exam">Midterm Exam (0–100)</label>
+            <input type="text" id="midterm-exam" name="midtermExam" placeholder="e.g., 87" required />
+          </div>
+
+          <div class="field">
+            <label for="final-exam">Final Exam (0–100)</label>
+            <input type="text" id="final-exam" name="finalExam" placeholder="e.g., 91" required />
+          </div>
+        </div>
+
+        <div class="field checkbox-field">
+          <label class="checkbox-label" for="drop-lowest-quiz">
+            <input type="checkbox" id="drop-lowest-quiz" name="dropLowestQuiz" />
+            <span>Drop lowest quiz (applies when checked and 2+ quizzes exist)</span>
+          </label>
+        </div>
+
+        <div id="error-box" class="error-box hidden" role="alert" aria-live="polite"></div>
+
+        <div class="button-group">
+          <button type="submit" class="btn btn-primary">Add Student</button>
+          <button type="button" id="load-sample-btn" class="btn btn-secondary">Load Sample Data</button>
+          <button type="button" id="run-tests-btn" class="btn btn-outline">Run Unit Tests (tests.js)</button>
+          <button type="button" id="clear-record-btn" class="btn btn-danger">Clear Record</button>
+        </div>
+      </form>
+    </section>
+
+    <div class="right-column">
+      <section class="card stats-card" aria-labelledby="stats-heading">
+        <h2 id="stats-heading">Class Statistics</h2>
+        <div class="stats-grid" id="stats-panel">
+          <div class="stat-item">
+            <span class="stat-label">Students</span>
+            <span class="stat-value" id="stat-count">0</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Class Mean</span>
+            <span class="stat-value" id="stat-mean">0.00%</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Highest Grade</span>
+            <span class="stat-value" id="stat-highest">0.00%</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Lowest Grade</span>
+            <span class="stat-value" id="stat-lowest">0.00%</span>
+          </div>
+          <div class="stat-item">
+            <span class="stat-label">Passed / Failed</span>
+            <span class="stat-value" id="stat-pass-fail">0 / 0</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="card table-card" aria-labelledby="record-heading">
+        <div class="table-header">
+          <h2 id="record-heading">Ranked Class Record</h2>
+          <span class="badge" id="record-badge">Sorted Highest to Lowest</span>
+        </div>
+
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr>
+                <th>Rank</th>
+                <th>Name</th>
+                <th>Quiz Avg</th>
+                <th>Activity Avg</th>
+                <th>Midterm</th>
+                <th>Final</th>
+                <th>Grade %</th>
+                <th>Equivalent</th>
+                <th>Remarks</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="record-tbody">
+              <tr class="empty-row">
+                <td colspan="10">No student records yet. Add a student or click "Load Sample Data".</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <!-- VIEW 2: INSTRUCTOR DASHBOARD -->
+  <section class="container view-section hidden" id="view-teacher" aria-labelledby="teacher-heading">
+    <div id="teacher-locked-notice" class="card notice-card">
+      <h2 id="teacher-heading">Instructor Dashboard</h2>
+      <p>Sign in with an Instructor account using <strong>Portal Login</strong> when connected to the backend API to manage student accounts, sections, subjects, and grades.</p>
+    </div>
+  </section>
+
+  <!-- VIEW 3: STUDENT PORTAL -->
+  <section class="container view-section hidden" id="view-student" aria-labelledby="student-portal-heading">
+    <div id="student-locked-notice" class="card notice-card">
+      <h2 id="student-portal-heading">Student Portal</h2>
+      <p>Sign in with your <strong>Student ID</strong> and <strong>Password</strong> using <strong>Portal Login</strong> when connected to the backend API to view your subject grades and general average.</p>
+    </div>
+  </section>
+
+  <!-- LOGIN MODAL -->
+  <div id="login-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="login-modal-title">Portal Sign In</h2>
+        <button type="button" id="close-login-btn" class="close-btn" aria-label="Close login modal">&times;</button>
+      </div>
+
+      <div class="role-switch" role="tablist">
+        <button type="button" class="role-btn active" data-login-role="student" id="tab-login-student">Student Login</button>
+        <button type="button" class="role-btn" data-login-role="staff" id="tab-login-staff">Instructor Login</button>
+      </div>
+
+      <form id="login-form" class="stack-form">
+        <div class="field" id="student-id-field">
+          <label for="login-identifier">Student ID</label>
+          <input type="text" id="login-identifier" placeholder="e.g., 2026-00101" required />
+        </div>
+
+        <div class="field hidden" id="staff-email-field">
+          <label for="login-staff-id">Instructor</label>
+          <input type="text" id="login-staff-id" placeholder="e.g., teacher@cpe2.edu" />
+        </div>
+
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input type="password" id="login-password" placeholder="Enter password" required />
+        </div>
+
+        <div id="login-error-box" class="error-box hidden" role="alert"></div>
+        <button type="submit" class="btn btn-primary">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- UNIT TEST MODAL -->
+  <div id="test-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="test-modal-title">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 id="test-modal-title">Unit Test Results (tests.js)</h2>
+        <button type="button" id="close-modal-btn" class="close-btn" aria-label="Close modal">&times;</button>
+      </div>
+      <div id="test-summary" class="test-summary"></div>
+      <ul id="test-results-list" class="test-results-list"></ul>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+  <script src="tests.js"></script>
+</body>
+</html>
