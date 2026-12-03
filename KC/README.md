@@ -1,4 +1,5 @@
 # Student Grade Management System
+Live app: [kennethleansbaro.pythonanywhere.com](https://kennethleansbaro.pythonanywhere.com)
 
 The application backend has been migrated from Express to Flask. The current
 dashboard and browser-side grade calculator remain in `templates/index.html`;
