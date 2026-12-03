@@ -113,13 +113,6 @@ def initialize_database(path):
             );
             CREATE INDEX IF NOT EXISTS idx_login_attempts_ip_time
                 ON login_attempts(ip_hash, attempted_at);
-            CREATE TABLE IF NOT EXISTS instructor_signup_requests (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                email TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                full_name TEXT NOT NULL,
-                password_hash TEXT NOT NULL,
-                requested_at INTEGER NOT NULL
-            );
             CREATE TABLE IF NOT EXISTS instructor_signup_attempts (
                 ip_hash TEXT NOT NULL,
                 attempted_at INTEGER NOT NULL
@@ -135,6 +128,26 @@ def initialize_database(path):
                 ON active_sessions(user_id);
             """
         )
+        legacy_requests = connection.execute(
+            """
+            SELECT 1 FROM sqlite_master
+            WHERE type = 'table' AND name = 'instructor_signup_requests'
+            """
+        ).fetchone()
+        if legacy_requests:
+            connection.execute(
+                """
+                INSERT INTO users
+                    (role, username_or_email, student_id, full_name, section_id, password_hash)
+                SELECT 'teacher', signup.email, NULL, signup.full_name, NULL, signup.password_hash
+                FROM instructor_signup_requests AS signup
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM users
+                    WHERE lower(coalesce(username_or_email, '')) = lower(signup.email)
+                )
+                """
+            )
+            connection.execute("DELETE FROM instructor_signup_requests")
         if connection.execute("SELECT COUNT(*) FROM sections").fetchone()[0] == 0:
             connection.execute(
                 "INSERT INTO sections (code, term) VALUES (?, ?)",
@@ -778,8 +791,8 @@ def create_app(test_config=None):
             201,
         )
 
-    @app.post("/api/auth/instructor-requests")
-    def request_instructor_account():
+    @app.post("/api/auth/instructor-signup")
+    def signup_instructor_account():
         now = int(time.time())
         remote_addr = request.remote_addr or "unknown"
         rate_key = hmac.new(
@@ -808,7 +821,7 @@ def create_app(test_config=None):
             )
             db.commit()
             response = jsonify(
-                message="Too many instructor account requests. Please try again later."
+                message="Too many instructor sign-up attempts. Please try again later."
             )
             response.headers["Retry-After"] = str(retry_after)
             return response, 429
@@ -838,86 +851,12 @@ def create_app(test_config=None):
             """,
             (email,),
         ).fetchone()
-        existing_request = db.execute(
-            "SELECT 1 FROM instructor_signup_requests WHERE email = ? LIMIT 1",
-            (email,),
-        ).fetchone()
-        if existing_user or existing_request:
+        if existing_user:
             db.rollback()
             return (
-                jsonify(message="An account or request already uses that email address."),
+                jsonify(message="An account already uses this email address."),
                 409,
             )
-
-        db.execute(
-            """
-            INSERT INTO instructor_signup_requests
-                (email, full_name, password_hash, requested_at)
-            VALUES (?, ?, ?, ?)
-            """,
-            (email, full_name, password_hash, now),
-        )
-        db.commit()
-        return (
-            jsonify(
-                message=(
-                    "Your instructor account request was submitted. "
-                    "You can sign in after an instructor approves it."
-                )
-            ),
-            202,
-        )
-
-    @app.get("/api/teacher/instructor-requests")
-    @require_role("teacher", "admin")
-    def list_instructor_requests():
-        rows = get_db().execute(
-            """
-            SELECT id, email, full_name, requested_at
-            FROM instructor_signup_requests
-            ORDER BY requested_at, id
-            """
-        ).fetchall()
-        return jsonify(
-            requests=[
-                {
-                    "id": row["id"],
-                    "email": row["email"],
-                    "fullName": row["full_name"],
-                    "requestedAt": row["requested_at"],
-                }
-                for row in rows
-            ]
-        )
-
-    @app.post("/api/teacher/instructor-requests/<int:request_id>/approve")
-    @require_role("teacher", "admin")
-    def approve_instructor_request(request_id):
-        db = get_db()
-        db.execute("BEGIN IMMEDIATE")
-        signup = db.execute(
-            """
-            SELECT email, full_name, password_hash
-            FROM instructor_signup_requests
-            WHERE id = ?
-            """,
-            (request_id,),
-        ).fetchone()
-        if signup is None:
-            db.rollback()
-            return jsonify(message="Instructor account request not found."), 404
-
-        existing = db.execute(
-            """
-            SELECT 1 FROM users
-            WHERE lower(coalesce(username_or_email, '')) = ?
-            LIMIT 1
-            """,
-            (signup["email"].lower(),),
-        ).fetchone()
-        if existing:
-            db.rollback()
-            return jsonify(message="An account already uses that email address."), 409
 
         cursor = db.execute(
             """
@@ -925,33 +864,19 @@ def create_app(test_config=None):
                 (role, username_or_email, student_id, full_name, section_id, password_hash)
             VALUES ('teacher', ?, NULL, ?, NULL, ?)
             """,
-            (signup["email"], signup["full_name"], signup["password_hash"]),
-        )
-        db.execute(
-            "DELETE FROM instructor_signup_requests WHERE id = ?", (request_id,)
+            (email, full_name, password_hash),
         )
         db.commit()
         return (
             jsonify(
                 id=cursor.lastrowid,
                 role="teacher",
-                email=signup["email"],
-                fullName=signup["full_name"],
+                email=email,
+                fullName=full_name,
+                message="Instructor account created. You can sign in now.",
             ),
             201,
         )
-
-    @app.post("/api/teacher/instructor-requests/<int:request_id>/reject")
-    @require_role("teacher", "admin")
-    def reject_instructor_request(request_id):
-        db = get_db()
-        cursor = db.execute(
-            "DELETE FROM instructor_signup_requests WHERE id = ?", (request_id,)
-        )
-        db.commit()
-        if cursor.rowcount == 0:
-            return jsonify(message="Instructor account request not found."), 404
-        return jsonify(message="Instructor account request rejected.")
 
     @app.post("/api/teacher/instructors")
     @require_role("teacher", "admin")

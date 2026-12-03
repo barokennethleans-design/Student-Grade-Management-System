@@ -53,11 +53,12 @@ flask --app app create-teacher
 
 The password is hashed using the same scrypt parameters and stored format as the
 former Node backend. Instructors can create student and additional instructor
-accounts from the dashboard. The Portal Login screen accepts instructor account
-requests, but an instructor or admin must approve each request before it becomes
-active. There is no student self-registration. The first instructor must still
-be provisioned with the CLI command above so someone can review requests. Remove
-the bootstrap password from `.env` after creating that initial account.
+accounts from the dashboard. The Portal Login screen also allows public
+instructor self-registration. A successful registration is immediately active
+with the teacher role, so anyone who can reach the site can create an instructor
+account. Keep this enabled only if open instructor registration is intended.
+There is no student self-registration. Remove the bootstrap password from `.env`
+after creating the initial account.
 
 Run the test suite with `python -m pytest`.
 
@@ -112,12 +113,14 @@ Set the web app's virtualenv to
 `/home/yourusername/.virtualenvs/puyet-venv`, then reload it. The public URL is
 `https://yourusername.pythonanywhere.com`.
 
-The bundled database has no teacher accounts. To create one, add
+The bundled database has no teacher accounts. To provision an initial owner or
+teacher account, add
 `BOOTSTRAP_TEACHER_EMAIL`, `BOOTSTRAP_TEACHER_NAME`, and
 `BOOTSTRAP_TEACHER_PASSWORD` to `.env`, run
 `flask --app app create-teacher` from the project directory while the virtualenv
-is active, then remove those bootstrap settings from `.env`. Keep `.env` private
-and back up the database regularly. See the
+is active, then remove those bootstrap settings from `.env`. Public instructor
+sign-up creates active teacher accounts immediately. Keep `.env` private and
+back up the database regularly. See the
 [PythonAnywhere Flask guide](https://help.pythonanywhere.com/pages/Flask/) for
 their current setup details.
 
