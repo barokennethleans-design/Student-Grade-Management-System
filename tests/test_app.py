@@ -75,6 +75,16 @@ def test_home_page_sets_csrf_and_security_headers(client):
     assert 'id="portal-login-screen" class="login-screen hidden"' in html
     assert "Back to Dashboard" in html
     assert "Class Record Calculator" in html
+    assert 'id="instructor-account-form"' in html
+    assert 'id="open-instructor-signup-btn"' in html
+    assert 'id="instructor-signup-form"' in html
+    assert "Create Instructor Account" in html
+    assert "active immediately after creation" in html
+    assert "Instructor Account Requests" not in html
+    assert 'id="calculator-workspace" class="main-grid hidden"' in html
+    assert 'id="nav-calculator-tab"' in html
+    assert "Prelim Grade" not in html
+    assert "Quiz Avg" in html
     assert "Python / Flask backend" in html
     assert "nonce-" in response.headers["Content-Security-Policy"]
     assert response.headers["X-Content-Type-Options"] == "nosniff"
@@ -130,14 +140,18 @@ def test_teacher_manages_student_sections_subjects_and_grades(client, applicatio
         json={
             "studentUserId": student_id,
             "subjectId": subject_id,
-            "prelimGrade": 86,
+            "quizScores": "86, 90, 82",
+            "activityScores": "90, 94",
+            "dropLowestQuiz": True,
             "midtermGrade": 88,
             "finalGrade": 90,
         },
         headers={"X-CSRF-Token": token},
     )
     assert grade.status_code == 200
-    assert grade.json["grade"]["gradePercent"] == 88.3
+    assert grade.json["grade"]["quizAvg"] == 88
+    assert grade.json["grade"]["activityAvg"] == 92
+    assert grade.json["grade"]["gradePercent"] == 89.4
     assert grade.json["grade"]["equivalent"] == "1.75"
 
     overview = client.get("/api/teacher/overview")
@@ -145,6 +159,8 @@ def test_teacher_manages_student_sections_subjects_and_grades(client, applicatio
     assert len(overview.json["students"]) == 1
     assert len(overview.json["grades"]) == 1
     assert overview.json["grades"][0]["studentCode"] == "2026-00202"
+    assert overview.json["grades"][0]["quizScores"] == [86, 90, 82]
+    assert overview.json["grades"][0]["dropLowestQuiz"] is True
 
     # Verify an update replaces the existing student/subject grade record.
     updated = client.put(
@@ -152,18 +168,249 @@ def test_teacher_manages_student_sections_subjects_and_grades(client, applicatio
         json={
             "studentUserId": student_id,
             "subjectId": subject_id,
-            "prelimGrade": 90,
+            "quizScores": "90, 90",
+            "activityScores": "90",
             "midtermGrade": 90,
             "finalGrade": 90,
         },
         headers={"X-CSRF-Token": token},
     )
     assert updated.status_code == 200
+    assert updated.json["grade"]["gradePercent"] == 90
     with sqlite3.connect(application.config["DATABASE"]) as db:
         assert db.execute(
             "SELECT COUNT(*) FROM grades WHERE student_user_id = ? AND subject_id = ?",
             (student_id, subject_id),
         ).fetchone()[0] == 1
+
+    student_client = application.test_client()
+    student_token = csrf_token(student_client)
+    student_login = login(
+        student_client,
+        student_token,
+        "student",
+        "2026-00202",
+        "StudentPass123!",
+    )
+    assert student_login.status_code == 200
+    student_grades = student_client.get("/api/student/portal").json["grades"]
+    assert len(student_grades) == 1
+    assert student_grades[0]["quizAvg"] == 90
+    assert student_grades[0]["activityAvg"] == 90
+    assert student_grades[0]["gradePercent"] == 90
+    assert "prelimGrade" not in student_grades[0]
+
+
+def test_teacher_can_create_instructor_accounts(client, application):
+    token = csrf_token(client)
+    authenticated = login(
+        client, token, "staff", "teacher@example.test", "TeacherPass123!"
+    )
+    assert authenticated.status_code == 200
+    token = authenticated.json["csrfToken"]
+
+    created = client.post(
+        "/api/teacher/instructors",
+        json={
+            "email": "  Second.Teacher@example.test ",
+            "fullName": "Second Teacher",
+            "password": "SecureTeacherPass123!",
+            "role": "admin",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert created.status_code == 201
+    assert created.json["id"] > 0
+    assert created.json["role"] == "teacher"
+    assert created.json["email"] == "second.teacher@example.test"
+    assert created.json["fullName"] == "Second Teacher"
+    assert "password" not in created.json
+
+    with sqlite3.connect(application.config["DATABASE"]) as db:
+        row = db.execute(
+            "SELECT role, username_or_email, password_hash FROM users WHERE id = ?",
+            (created.json["id"],),
+        ).fetchone()
+    assert row[0:2] == ("teacher", "second.teacher@example.test")
+    from app import verify_password
+
+    assert verify_password("SecureTeacherPass123!", row[2])
+
+    duplicate = client.post(
+        "/api/teacher/instructors",
+        json={
+            "email": "SECOND.TEACHER@example.test",
+            "fullName": "Duplicate Teacher",
+            "password": "SecureTeacherPass123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert duplicate.status_code == 409
+
+    invalid = client.post(
+        "/api/teacher/instructors",
+        json={
+            "email": "not-an-email",
+            "fullName": "Invalid Teacher",
+            "password": "short",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert invalid.status_code == 400
+
+    second_client = application.test_client()
+    second_token = csrf_token(second_client)
+    second_login = login(
+        second_client,
+        second_token,
+        "staff",
+        "second.teacher@example.test",
+        "SecureTeacherPass123!",
+    )
+    assert second_login.status_code == 200
+    assert second_login.json["user"]["role"] == "teacher"
+
+
+def test_instructor_signup_creates_an_active_teacher_account(client, application):
+    token = csrf_token(client)
+    created = client.post(
+        "/api/auth/instructor-signup",
+        json={
+            "email": "new.instructor@example.test",
+            "fullName": "New Instructor",
+            "password": "NewInstructorPass123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert created.status_code == 201
+    assert created.json["role"] == "teacher"
+    assert created.json["email"] == "new.instructor@example.test"
+    assert created.json["fullName"] == "New Instructor"
+    assert created.json["message"] == "Instructor account created. You can sign in now."
+
+    duplicate = client.post(
+        "/api/auth/instructor-signup",
+        json={
+            "email": "NEW.INSTRUCTOR@example.test",
+            "fullName": "Duplicate Instructor",
+            "password": "AnotherInstructorPass123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert duplicate.status_code == 409
+    assert client.get("/api/teacher/instructor-requests").status_code == 404
+
+    with sqlite3.connect(application.config["DATABASE"]) as db:
+        created_user = db.execute(
+            """
+            SELECT role, username_or_email, password_hash
+            FROM users WHERE username_or_email = ?
+            """,
+            ("new.instructor@example.test",),
+        ).fetchone()
+    from app import verify_password
+
+    assert created_user[0:2] == ("teacher", "new.instructor@example.test")
+    assert "NewInstructorPass123!" not in created_user[2]
+    assert verify_password("NewInstructorPass123!", created_user[2])
+
+    new_token = csrf_token(client)
+    new_login = login(
+        client,
+        new_token,
+        "staff",
+        "new.instructor@example.test",
+        "NewInstructorPass123!",
+    )
+    assert new_login.status_code == 200
+    assert new_login.json["user"]["role"] == "teacher"
+    assert client.get("/api/teacher/overview").status_code == 200
+
+
+def test_legacy_pending_instructor_requests_are_activated_on_startup(application):
+    database_path = application.config["DATABASE"]
+    password = "PendingInstructorPass123!"
+    with sqlite3.connect(database_path) as db:
+        db.execute(
+            """
+            CREATE TABLE instructor_signup_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                full_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                requested_at INTEGER NOT NULL
+            )
+            """
+        )
+        db.execute(
+            """
+            INSERT INTO instructor_signup_requests
+                (email, full_name, password_hash, requested_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (
+                "pending.instructor@example.test",
+                "Pending Instructor",
+                hash_password(password),
+                1,
+            ),
+        )
+
+    migrated_app = create_app(
+        {
+            "TESTING": True,
+            "SECRET_KEY": "test-secret-key",
+            "DATABASE": database_path,
+            "SESSION_COOKIE_SECURE": False,
+        }
+    )
+    migrated_client = migrated_app.test_client()
+    token = csrf_token(migrated_client)
+    authenticated = login(
+        migrated_client,
+        token,
+        "staff",
+        "pending.instructor@example.test",
+        password,
+    )
+    assert authenticated.status_code == 200
+    assert authenticated.json["user"]["role"] == "teacher"
+
+    with sqlite3.connect(database_path) as db:
+        assert db.execute(
+            "SELECT COUNT(*) FROM instructor_signup_requests"
+        ).fetchone()[0] == 0
+        assert db.execute(
+            "SELECT COUNT(*) FROM users WHERE username_or_email = ?",
+            ("pending.instructor@example.test",),
+        ).fetchone()[0] == 1
+
+
+def test_instructor_signup_requests_are_rate_limited(client):
+    token = csrf_token(client)
+    for _ in range(5):
+        response = client.post(
+            "/api/auth/instructor-signup",
+            json={
+                "email": "invalid",
+                "fullName": "Invalid Request",
+                "password": "LongEnoughPassword123!",
+            },
+            headers={"X-CSRF-Token": token},
+        )
+        assert response.status_code == 400
+
+    limited = client.post(
+        "/api/auth/instructor-signup",
+        json={
+            "email": "later@example.test",
+            "fullName": "Later Request",
+            "password": "LongEnoughPassword123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) > 0
 
 
 def test_student_only_sees_own_grades_and_cannot_use_teacher_api(client):
@@ -197,7 +444,36 @@ def test_student_only_sees_own_grades_and_cannot_use_teacher_api(client):
     assert response.status_code == 200
     assert response.json["user"]["role"] == "student"
     assert response.json["user"]["id"] == student_user_id
+    token = response.json["csrfToken"]
     assert client.get("/api/teacher/overview").status_code == 403
+    assert client.get("/api/teacher/instructor-requests").status_code == 404
+    create_instructor = client.post(
+        "/api/teacher/instructors",
+        json={
+            "email": "another.teacher@example.test",
+            "fullName": "Another Teacher",
+            "password": "TeacherPassword123!",
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert create_instructor.status_code == 403
+    blocked_grade = client.put(
+        "/api/teacher/grades",
+        json={
+            "studentUserId": student_user_id,
+            "subjectId": 1,
+            "quizScores": "90, 95",
+            "activityScores": "88, 92",
+            "midtermGrade": 90,
+            "finalGrade": 91,
+        },
+        headers={"X-CSRF-Token": token},
+    )
+    assert blocked_grade.status_code == 403
+    assert client.post(
+        "/api/teacher/instructor-requests/1/approve",
+        headers={"X-CSRF-Token": token},
+    ).status_code == 404
     assert client.get("/api/student/portal").json == {"grades": []}
 
 
@@ -254,6 +530,11 @@ def test_https_cookie_configuration_adds_secure_flag(tmp_path):
 def test_api_requires_authentication_csrf_and_valid_grade_values(client):
     token = csrf_token(client)
     assert client.get("/api/teacher/overview").status_code == 401
+    assert client.put(
+        "/api/teacher/grades",
+        json={},
+        headers={"X-CSRF-Token": token},
+    ).status_code == 401
     assert client.post("/api/auth/login", json={}).status_code == 403
     response = login(client, token, "staff", "teacher@example.test", "wrong")
     assert response.status_code == 401
@@ -268,7 +549,8 @@ def test_api_requires_authentication_csrf_and_valid_grade_values(client):
         json={
             "studentUserId": 1,
             "subjectId": 1,
-            "prelimGrade": 101,
+            "quizScores": "101",
+            "activityScores": "90",
             "midtermGrade": 88,
             "finalGrade": 90,
         },
@@ -343,6 +625,69 @@ def test_database_initialization_is_idempotent(application):
         assert db.execute(
             "SELECT id, code, title, section_id FROM subjects"
         ).fetchall() == original_subjects
+
+
+def test_legacy_prelim_grades_migrate_to_quiz_and_activity_scores(tmp_path):
+    database = tmp_path / "legacy-grades.sqlite"
+    with sqlite3.connect(database) as db:
+        db.executescript(
+            """
+            CREATE TABLE sections (
+                id INTEGER PRIMARY KEY,
+                code TEXT NOT NULL,
+                term TEXT NOT NULL
+            );
+            CREATE TABLE subjects (
+                id INTEGER PRIMARY KEY,
+                code TEXT NOT NULL,
+                title TEXT NOT NULL,
+                section_id INTEGER REFERENCES sections(id)
+            );
+            CREATE TABLE users (
+                id INTEGER PRIMARY KEY,
+                role TEXT NOT NULL,
+                username_or_email TEXT,
+                student_id TEXT,
+                full_name TEXT NOT NULL,
+                section_id INTEGER REFERENCES sections(id),
+                password_hash TEXT NOT NULL
+            );
+            CREATE TABLE grades (
+                id INTEGER PRIMARY KEY,
+                student_user_id INTEGER NOT NULL REFERENCES users(id),
+                subject_id INTEGER NOT NULL REFERENCES subjects(id),
+                prelim_grade REAL NOT NULL,
+                midterm_grade REAL NOT NULL,
+                final_grade REAL NOT NULL,
+                updated_by INTEGER NOT NULL REFERENCES users(id)
+            );
+            INSERT INTO sections VALUES (1, 'CpE-1A', '2026-2027');
+            INSERT INTO subjects VALUES (1, 'CPE101', 'Programming', 1);
+            INSERT INTO users VALUES (1, 'teacher', 'teacher@example.test', NULL, 'Teacher', NULL, 'hash');
+            INSERT INTO users VALUES (2, 'student', NULL, '2026-00001', 'Student', 1, 'hash');
+            INSERT INTO grades VALUES (1, 2, 1, 84, 88, 90, 1);
+            """
+        )
+
+    create_app(
+        {
+            "TESTING": True,
+            "SECRET_KEY": "legacy-grade-migration",
+            "DATABASE": str(database),
+        }
+    )
+
+    with sqlite3.connect(database) as db:
+        columns = {row[1] for row in db.execute("PRAGMA table_info(grades)")}
+        migrated = db.execute(
+            """
+            SELECT quiz_scores, activity_scores, drop_lowest_quiz,
+                   midterm_grade, final_grade
+            FROM grades WHERE id = 1
+            """
+        ).fetchone()
+    assert "prelim_grade" not in columns
+    assert migrated == ("[84.0]", "[84.0]", 0, 88.0, 90.0)
 
 
 def test_startup_backs_up_existing_database_before_additive_schema(tmp_path):

@@ -1,17 +1,22 @@
 # Student Grade Management System
 
+Live app: [kennethleansbaro.pythonanywhere.com](https://kennethleansbaro.pythonanywhere.com)
+
 The application backend has been migrated from Express to Flask. The current
 dashboard and browser-side grade calculator remain in `templates/index.html`;
 the Python app serves that page and its JSON API.
 
 ## Features
 
-- Local class-record calculator, browser storage, sample records, statistics,
-  ranking, and grade equivalents.
+- Teacher/Admin-only class-record calculator, browser storage, sample records,
+  statistics, ranking, and grade equivalents.
 - Teacher login and management of sections, subjects, student accounts, and
   grades.
 - Student login and read-only personal grade portal.
-- Existing relational SQLite schema, IDs, constraints, and records are retained.
+- Grades use Quiz Avg (30%), Activity Avg (20%), Midterm (20%), and Final (30%);
+  quizzes can optionally drop the lowest score.
+- Existing account, section, and subject IDs and records are retained. Legacy
+  preliminary scores are migrated as the initial quiz and activity scores.
 - Same-origin JSON API, role checks, CSRF tokens, revocable 12-hour HTTP-only
   SameSite sessions, password hashing, IP-hash-based login throttling, and security headers.
 
@@ -34,9 +39,10 @@ flask --app app run --debug
 
 Open `http://127.0.0.1:5000`. The development app uses a random process-local
 secret if `SECRET_KEY` is blank; sessions are invalidated when the app restarts.
-The existing database is `data/database.sqlite`. Startup only creates missing
-tables/indexes and adds the default section/subject only if those tables are
-empty; existing rows are not replaced.
+The existing database is `data/database.sqlite`. Startup creates missing
+tables/indexes, migrates legacy preliminary grade records to the current
+score-list schema, and adds the default section/subject only if those tables are
+empty; existing account, section, and subject rows are not replaced.
 Before creating the additional session and login-throttling tables, startup makes
 a one-time SQLite backup named `data/database.sqlite.pre-flask-migration.bak`.
 
@@ -50,8 +56,13 @@ flask --app app create-teacher
 ```
 
 The password is hashed using the same scrypt parameters and stored format as the
-former Node backend. Create student accounts from the teacher dashboard.
-Remove the bootstrap password from `.env` after account creation.
+former Node backend. Instructors can create student and additional instructor
+accounts from the dashboard. The Portal Login screen also allows public
+instructor self-registration. A successful registration is immediately active
+with the teacher role, so anyone who can reach the site can create an instructor
+account. Keep this enabled only if open instructor registration is intended.
+There is no student self-registration. Remove the bootstrap password from `.env`
+after creating the initial account.
 
 Run the test suite with `python -m pytest`.
 
@@ -106,12 +117,14 @@ Set the web app's virtualenv to
 `/home/yourusername/.virtualenvs/puyet-venv`, then reload it. The public URL is
 `https://yourusername.pythonanywhere.com`.
 
-The bundled database has no teacher accounts. To create one, add
+The bundled database has no teacher accounts. To provision an initial owner or
+teacher account, add
 `BOOTSTRAP_TEACHER_EMAIL`, `BOOTSTRAP_TEACHER_NAME`, and
 `BOOTSTRAP_TEACHER_PASSWORD` to `.env`, run
 `flask --app app create-teacher` from the project directory while the virtualenv
-is active, then remove those bootstrap settings from `.env`. Keep `.env` private
-and back up the database regularly. See the
+is active, then remove those bootstrap settings from `.env`. Public instructor
+sign-up creates active teacher accounts immediately. Keep `.env` private and
+back up the database regularly. See the
 [PythonAnywhere Flask guide](https://help.pythonanywhere.com/pages/Flask/) for
 their current setup details.
 

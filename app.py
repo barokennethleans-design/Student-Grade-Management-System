@@ -1,7 +1,9 @@
 import hashlib
 import hmac
+import json
 import math
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -18,6 +20,7 @@ ROOT = Path(__file__).resolve().parent
 load_dotenv(ROOT / ".env")
 LOGIN_RATE_LIMIT = 10
 LOGIN_RATE_WINDOW_SECONDS = 15 * 60
+INSTRUCTOR_SIGNUP_RATE_LIMIT = 5
 
 
 def _env_flag(name, default=False):
@@ -97,20 +100,27 @@ def initialize_database(path):
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 student_user_id INTEGER NOT NULL REFERENCES users(id),
                 subject_id INTEGER NOT NULL REFERENCES subjects(id),
-                prelim_grade REAL NOT NULL,
+                quiz_scores TEXT NOT NULL,
+                activity_scores TEXT NOT NULL,
+                drop_lowest_quiz INTEGER NOT NULL DEFAULT 0,
                 midterm_grade REAL NOT NULL,
                 final_grade REAL NOT NULL,
                 updated_by INTEGER NOT NULL REFERENCES users(id)
             );
             CREATE INDEX IF NOT EXISTS idx_users_student_id ON users(student_id);
             CREATE INDEX IF NOT EXISTS idx_users_username_or_email ON users(username_or_email);
-            CREATE INDEX IF NOT EXISTS idx_grades_student_user_id ON grades(student_user_id);
             CREATE TABLE IF NOT EXISTS login_attempts (
                 ip_hash TEXT NOT NULL,
                 attempted_at INTEGER NOT NULL
             );
             CREATE INDEX IF NOT EXISTS idx_login_attempts_ip_time
                 ON login_attempts(ip_hash, attempted_at);
+            CREATE TABLE IF NOT EXISTS instructor_signup_attempts (
+                ip_hash TEXT NOT NULL,
+                attempted_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_instructor_signup_attempts_ip_time
+                ON instructor_signup_attempts(ip_hash, attempted_at);
             CREATE TABLE IF NOT EXISTS active_sessions (
                 session_id TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -120,6 +130,81 @@ def initialize_database(path):
                 ON active_sessions(user_id);
             """
         )
+        grade_columns = {
+            row["name"]
+            for row in connection.execute("PRAGMA table_info(grades)").fetchall()
+        }
+        if "prelim_grade" in grade_columns:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.execute("ALTER TABLE grades RENAME TO grades_legacy")
+            connection.execute(
+                """
+                CREATE TABLE grades (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    student_user_id INTEGER NOT NULL REFERENCES users(id),
+                    subject_id INTEGER NOT NULL REFERENCES subjects(id),
+                    quiz_scores TEXT NOT NULL,
+                    activity_scores TEXT NOT NULL,
+                    drop_lowest_quiz INTEGER NOT NULL DEFAULT 0,
+                    midterm_grade REAL NOT NULL,
+                    final_grade REAL NOT NULL,
+                    updated_by INTEGER NOT NULL REFERENCES users(id)
+                )
+                """
+            )
+            legacy_grades = connection.execute(
+                """
+                SELECT id, student_user_id, subject_id, prelim_grade, midterm_grade,
+                       final_grade, updated_by
+                FROM grades_legacy
+                """
+            ).fetchall()
+            connection.executemany(
+                """
+                INSERT INTO grades
+                    (id, student_user_id, subject_id, quiz_scores,
+                     activity_scores, drop_lowest_quiz, midterm_grade,
+                     final_grade, updated_by)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?)
+                """,
+                [
+                    (
+                        row["id"],
+                        row["student_user_id"],
+                        row["subject_id"],
+                        json.dumps([row["prelim_grade"]]),
+                        json.dumps([row["prelim_grade"]]),
+                        row["midterm_grade"],
+                        row["final_grade"],
+                        row["updated_by"],
+                    )
+                    for row in legacy_grades
+                ],
+            )
+            connection.execute("DROP TABLE grades_legacy")
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_grades_student_user_id ON grades(student_user_id)"
+        )
+        legacy_requests = connection.execute(
+            """
+            SELECT 1 FROM sqlite_master
+            WHERE type = 'table' AND name = 'instructor_signup_requests'
+            """
+        ).fetchone()
+        if legacy_requests:
+            connection.execute(
+                """
+                INSERT INTO users
+                    (role, username_or_email, student_id, full_name, section_id, password_hash)
+                SELECT 'teacher', signup.email, NULL, signup.full_name, NULL, signup.password_hash
+                FROM instructor_signup_requests AS signup
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM users
+                    WHERE lower(coalesce(username_or_email, '')) = lower(signup.email)
+                )
+                """
+            )
+            connection.execute("DELETE FROM instructor_signup_requests")
         if connection.execute("SELECT COUNT(*) FROM sections").fetchone()[0] == 0:
             connection.execute(
                 "INSERT INTO sections (code, term) VALUES (?, ?)",
@@ -175,6 +260,32 @@ def _normalize_role(role):
     return "teacher" if normalized == "instructor" else normalized
 
 
+def _instructor_account_values(body):
+    email = body.get("email")
+    full_name = body.get("fullName")
+    password = body.get("password")
+    if (
+        not isinstance(email, str)
+        or not email.strip()
+        or not isinstance(full_name, str)
+        or not full_name.strip()
+        or not isinstance(password, str)
+        or len(password) < 8
+    ):
+        return None
+
+    email = email.strip().lower()
+    full_name = full_name.strip()
+    if (
+        len(email) > 254
+        or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+        or len(full_name) > 160
+        or len(password) > 1024
+    ):
+        return None
+    return email, full_name, password
+
+
 def _public_user(row):
     if row is None:
         return None
@@ -217,12 +328,36 @@ def _score(value):
     return score if math.isfinite(score) and 0 <= score <= 100 else None
 
 
+def _score_list(value):
+    if not isinstance(value, str) or not value.strip():
+        return None
+    scores = []
+    for token in value.split(","):
+        token = token.strip()
+        score = _score(token) if token else None
+        if score is None:
+            return None
+        scores.append(score)
+    return scores
+
+
 def round_to_two(value):
     return math.floor((float(value) + 2.220446049250313e-16) * 100 + 0.5) / 100
 
 
-def compute_composite(prelim, midterm, final_exam):
-    return round_to_two(prelim * 0.25 + midterm * 0.35 + final_exam * 0.40)
+def compute_grade(quiz_scores, activity_scores, midterm, final_exam, drop_lowest_quiz):
+    effective_quizzes = list(quiz_scores)
+    if drop_lowest_quiz and len(effective_quizzes) >= 2:
+        effective_quizzes.remove(min(effective_quizzes))
+    quiz_avg = round_to_two(sum(effective_quizzes) / len(effective_quizzes))
+    activity_avg = round_to_two(sum(activity_scores) / len(activity_scores))
+    grade_percent = round_to_two(
+        quiz_avg * 0.30
+        + activity_avg * 0.20
+        + midterm * 0.20
+        + final_exam * 0.30
+    )
+    return quiz_avg, activity_avg, grade_percent
 
 
 def to_equivalent(percentage):
@@ -572,8 +707,8 @@ def create_app(test_config=None):
             """
             SELECT g.id, g.student_user_id, u.student_id, u.full_name,
                    sec.code AS section_code, g.subject_id, sub.code AS subject_code,
-                   sub.title AS subject_title, g.prelim_grade, g.midterm_grade,
-                   g.final_grade
+                   sub.title AS subject_title, g.quiz_scores, g.activity_scores,
+                   g.drop_lowest_quiz, g.midterm_grade, g.final_grade
             FROM grades AS g
             JOIN users AS u ON u.id = g.student_user_id
             JOIN subjects AS sub ON sub.id = g.subject_id
@@ -582,8 +717,14 @@ def create_app(test_config=None):
             """
         ).fetchall()
         for row in rows:
-            grade_percent = compute_composite(
-                row["prelim_grade"], row["midterm_grade"], row["final_grade"]
+            quiz_scores = json.loads(row["quiz_scores"])
+            activity_scores = json.loads(row["activity_scores"])
+            quiz_avg, activity_avg, grade_percent = compute_grade(
+                quiz_scores,
+                activity_scores,
+                row["midterm_grade"],
+                row["final_grade"],
+                bool(row["drop_lowest_quiz"]),
             )
             grades.append(
                 {
@@ -595,7 +736,11 @@ def create_app(test_config=None):
                     "subjectId": row["subject_id"],
                     "subjectCode": row["subject_code"] or "",
                     "subjectTitle": row["subject_title"] or "",
-                    "prelimGrade": row["prelim_grade"],
+                    "quizScores": quiz_scores,
+                    "activityScores": activity_scores,
+                    "dropLowestQuiz": bool(row["drop_lowest_quiz"]),
+                    "quizAvg": quiz_avg,
+                    "activityAvg": activity_avg,
                     "midtermGrade": row["midterm_grade"],
                     "finalGrade": row["final_grade"],
                     "gradePercent": grade_percent,
@@ -737,25 +882,162 @@ def create_app(test_config=None):
             201,
         )
 
+    @app.post("/api/auth/instructor-signup")
+    def signup_instructor_account():
+        now = int(time.time())
+        remote_addr = request.remote_addr or "unknown"
+        rate_key = hmac.new(
+            str(app.config["SECRET_KEY"]).encode("utf-8"),
+            remote_addr.encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        db.execute(
+            "DELETE FROM instructor_signup_attempts WHERE attempted_at < ?",
+            (now - LOGIN_RATE_WINDOW_SECONDS,),
+        )
+        recent = db.execute(
+            """
+            SELECT COUNT(*) AS attempt_count, MIN(attempted_at) AS oldest_attempt
+            FROM instructor_signup_attempts
+            WHERE ip_hash = ? AND attempted_at >= ?
+            """,
+            (rate_key, now - LOGIN_RATE_WINDOW_SECONDS),
+        ).fetchone()
+        if recent["attempt_count"] >= INSTRUCTOR_SIGNUP_RATE_LIMIT:
+            retry_after = max(
+                1,
+                recent["oldest_attempt"] + LOGIN_RATE_WINDOW_SECONDS - now,
+            )
+            db.commit()
+            response = jsonify(
+                message="Too many instructor sign-up attempts. Please try again later."
+            )
+            response.headers["Retry-After"] = str(retry_after)
+            return response, 429
+        db.execute(
+            "INSERT INTO instructor_signup_attempts (ip_hash, attempted_at) VALUES (?, ?)",
+            (rate_key, now),
+        )
+        db.commit()
+
+        values = _instructor_account_values(_json_body())
+        if values is None:
+            return (
+                jsonify(
+                    message="Enter a valid email, full name, and password between 8 and 1024 characters."
+                ),
+                400,
+            )
+        email, full_name, password = values
+        password_hash = hash_password(password)
+
+        db.execute("BEGIN IMMEDIATE")
+        existing_user = db.execute(
+            """
+            SELECT 1 FROM users
+            WHERE lower(coalesce(username_or_email, '')) = ?
+            LIMIT 1
+            """,
+            (email,),
+        ).fetchone()
+        if existing_user:
+            db.rollback()
+            return (
+                jsonify(message="An account already uses this email address."),
+                409,
+            )
+
+        cursor = db.execute(
+            """
+            INSERT INTO users
+                (role, username_or_email, student_id, full_name, section_id, password_hash)
+            VALUES ('teacher', ?, NULL, ?, NULL, ?)
+            """,
+            (email, full_name, password_hash),
+        )
+        db.commit()
+        return (
+            jsonify(
+                id=cursor.lastrowid,
+                role="teacher",
+                email=email,
+                fullName=full_name,
+                message="Instructor account created. You can sign in now.",
+            ),
+            201,
+        )
+
+    @app.post("/api/teacher/instructors")
+    @require_role("teacher", "admin")
+    def create_instructor():
+        values = _instructor_account_values(_json_body())
+        if values is None:
+            return (
+                jsonify(
+                    message="Enter a valid email, full name, and password between 8 and 1024 characters."
+                ),
+                400,
+            )
+        email, full_name, password = values
+        password_hash = hash_password(password)
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute(
+            """
+            SELECT 1 FROM users
+            WHERE lower(coalesce(username_or_email, '')) = ?
+            LIMIT 1
+            """,
+            (email,),
+        ).fetchone()
+        if existing:
+            db.rollback()
+            return jsonify(message="An account already uses that email address."), 409
+
+        cursor = db.execute(
+            """
+            INSERT INTO users
+                (role, username_or_email, student_id, full_name, section_id, password_hash)
+            VALUES ('teacher', ?, NULL, ?, NULL, ?)
+            """,
+            (email, full_name, password_hash),
+        )
+        db.commit()
+        return (
+            jsonify(
+                id=cursor.lastrowid,
+                role="teacher",
+                email=email,
+                fullName=full_name,
+            ),
+            201,
+        )
+
     @app.put("/api/teacher/grades")
     @require_role("teacher", "admin")
     def save_grade():
         body = _json_body()
         student_id = _optional_id(body.get("studentUserId"))
         subject_id = _optional_id(body.get("subjectId"))
-        prelim = _score(body.get("prelimGrade"))
+        quiz_scores = _score_list(body.get("quizScores"))
+        activity_scores = _score_list(body.get("activityScores"))
+        drop_lowest_quiz = body.get("dropLowestQuiz", False)
         midterm = _score(body.get("midtermGrade"))
         final_exam = _score(body.get("finalGrade"))
         if (
             student_id is None
             or subject_id is None
-            or prelim is None
+            or quiz_scores is None
+            or activity_scores is None
+            or not isinstance(drop_lowest_quiz, bool)
             or midterm is None
             or final_exam is None
         ):
             return (
                 jsonify(
-                    message="Valid student, subject, and 0–100 prelim, midterm, and final grades are required."
+                    message="Valid student and subject, at least one 0–100 quiz and activity score, and 0–100 midterm and final grades are required."
                 ),
                 400,
             )
@@ -780,30 +1062,58 @@ def create_app(test_config=None):
             db.execute(
                 """
                 UPDATE grades
-                SET prelim_grade = ?, midterm_grade = ?, final_grade = ?, updated_by = ?
+                SET quiz_scores = ?, activity_scores = ?, drop_lowest_quiz = ?,
+                    midterm_grade = ?, final_grade = ?, updated_by = ?
                 WHERE id = ?
                 """,
-                (prelim, midterm, final_exam, g.user["id"], grade_id),
+                (
+                    json.dumps(quiz_scores),
+                    json.dumps(activity_scores),
+                    int(drop_lowest_quiz),
+                    midterm,
+                    final_exam,
+                    g.user["id"],
+                    grade_id,
+                ),
             )
         else:
             cursor = db.execute(
                 """
                 INSERT INTO grades
-                    (student_user_id, subject_id, prelim_grade, midterm_grade,
-                     final_grade, updated_by)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (student_user_id, subject_id, quiz_scores, activity_scores,
+                     drop_lowest_quiz, midterm_grade, final_grade, updated_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (student_id, subject_id, prelim, midterm, final_exam, g.user["id"]),
+                (
+                    student_id,
+                    subject_id,
+                    json.dumps(quiz_scores),
+                    json.dumps(activity_scores),
+                    int(drop_lowest_quiz),
+                    midterm,
+                    final_exam,
+                    g.user["id"],
+                ),
             )
             grade_id = cursor.lastrowid
         db.commit()
-        grade_percent = compute_composite(prelim, midterm, final_exam)
+        quiz_avg, activity_avg, grade_percent = compute_grade(
+            quiz_scores,
+            activity_scores,
+            midterm,
+            final_exam,
+            drop_lowest_quiz,
+        )
         return jsonify(
             grade={
                 "id": grade_id,
                 "studentUserId": student_id,
                 "subjectId": subject_id,
-                "prelimGrade": prelim,
+                "quizScores": quiz_scores,
+                "activityScores": activity_scores,
+                "dropLowestQuiz": drop_lowest_quiz,
+                "quizAvg": quiz_avg,
+                "activityAvg": activity_avg,
                 "midtermGrade": midterm,
                 "finalGrade": final_exam,
                 "updatedBy": g.user["id"],
@@ -819,7 +1129,8 @@ def create_app(test_config=None):
         rows = get_db().execute(
             """
             SELECT g.subject_id, sub.code AS subject_code, sub.title AS subject_title,
-                   g.prelim_grade, g.midterm_grade, g.final_grade
+                   g.quiz_scores, g.activity_scores, g.drop_lowest_quiz,
+                   g.midterm_grade, g.final_grade
             FROM grades AS g
             JOIN subjects AS sub ON sub.id = g.subject_id
             WHERE g.student_user_id = ?
@@ -829,15 +1140,22 @@ def create_app(test_config=None):
         ).fetchall()
         grades = []
         for row in rows:
-            grade_percent = compute_composite(
-                row["prelim_grade"], row["midterm_grade"], row["final_grade"]
+            quiz_scores = json.loads(row["quiz_scores"])
+            activity_scores = json.loads(row["activity_scores"])
+            quiz_avg, activity_avg, grade_percent = compute_grade(
+                quiz_scores,
+                activity_scores,
+                row["midterm_grade"],
+                row["final_grade"],
+                bool(row["drop_lowest_quiz"]),
             )
             grades.append(
                 {
                     "subjectId": row["subject_id"],
                     "subjectCode": row["subject_code"] or "",
                     "subjectTitle": row["subject_title"] or "",
-                    "prelimGrade": row["prelim_grade"],
+                    "quizAvg": quiz_avg,
+                    "activityAvg": activity_avg,
                     "midtermGrade": row["midterm_grade"],
                     "finalGrade": row["final_grade"],
                     "gradePercent": grade_percent,

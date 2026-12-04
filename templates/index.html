@@ -130,7 +130,7 @@
       </div>
       <div class="auth-bar" id="auth-bar">
         <div id="auth-signed-out" class="auth-controls">
-          <span class="auth-status">Guest / Local Calculator Mode</span>
+          <span class="auth-status">Guest / Instructor Login Required</span>
           <button type="button" id="open-login-btn" class="btn btn-light">Portal Login</button>
         </div>
         <div id="auth-signed-in" class="auth-controls hidden">
@@ -142,7 +142,7 @@
   </header>
 
   <nav class="container mode-nav" aria-label="Workspace Navigation">
-    <button type="button" class="nav-tab active" data-view="calculator">Class Record Calculator</button>
+    <button type="button" class="nav-tab hidden" data-view="calculator" id="nav-calculator-tab">Class Record Calculator</button>
     <button type="button" class="nav-tab" data-view="teacher" id="nav-teacher-tab">Instructor Dashboard</button>
     <button type="button" class="nav-tab" data-view="student" id="nav-student-tab">Student Portal</button>
   </nav>
@@ -151,7 +151,12 @@
     Backend API: <strong id="api-status-label">Checking connection...</strong>
   </div>
 
-  <main class="container main-grid view-section" id="view-calculator">
+  <main class="container view-section hidden" id="view-calculator">
+    <div id="calculator-locked-notice" class="card notice-card">
+      <h2>Class Record Calculator</h2>
+      <p>Sign in with a Teacher or Admin account using <strong>Portal Login</strong> to access the class record calculator.</p>
+    </div>
+    <div id="calculator-workspace" class="main-grid hidden">
     <section class="card form-card" aria-labelledby="form-heading">
       <h2 id="form-heading">Add Student Record</h2>
       <form id="grade-form" novalidate>
@@ -225,6 +230,7 @@
         </div>
       </section>
     </div>
+    </div>
   </main>
 
   <section class="container view-section hidden" id="view-teacher" aria-labelledby="teacher-heading">
@@ -235,13 +241,22 @@
     <div id="teacher-workspace" class="hidden">
       <div class="teacher-grid">
         <section class="card">
-          <h2>Manage Student Accounts</h2>
+          <h2>Manage Accounts</h2>
           <form id="student-account-form" class="stack-form">
+            <h3>Create / Update Student Account</h3>
             <div class="field"><label for="acct-student-id">Student ID</label><input type="text" id="acct-student-id" placeholder="e.g., 2026-00102" required /></div>
             <div class="field"><label for="acct-full-name">Full Name</label><input type="text" id="acct-full-name" placeholder="e.g., Maria Santos" required /></div>
             <div class="field"><label for="acct-section">Section</label><select id="acct-section" class="select-input"><option value="">Select Section</option></select></div>
             <div class="field"><label for="acct-password">Initial Password</label><input type="password" id="acct-password" placeholder="At least 8 characters" required /></div>
             <button type="submit" class="btn btn-primary">Save Student Account</button>
+          </form>
+          <form id="instructor-account-form" class="stack-form compact-block" style="margin-top: 20px;">
+            <h3>Create Instructor Account</h3>
+            <div class="field"><label for="instructor-email">Instructor Email</label><input type="email" id="instructor-email" autocomplete="email" required /></div>
+            <div class="field"><label for="instructor-full-name">Full Name</label><input type="text" id="instructor-full-name" autocomplete="name" required /></div>
+            <div class="field"><label for="instructor-password">Initial Password</label><input type="password" id="instructor-password" autocomplete="new-password" minlength="8" maxlength="1024" required /><small class="hint">At least 8 characters.</small></div>
+            <div id="instructor-feedback" class="feedback-msg hidden" role="status" aria-live="polite"></div>
+            <button type="submit" class="btn btn-outline">Create Instructor Account</button>
           </form>
         </section>
 
@@ -271,11 +286,24 @@
           <form id="teacher-grade-form" class="stack-form">
             <div class="field"><label for="grade-student-select">Student</label><select id="grade-student-select" class="select-input" required><option value="">Select Student</option></select></div>
             <div class="field"><label for="grade-subject-select">Subject</label><select id="grade-subject-select" class="select-input" required><option value="">Select Subject</option></select></div>
-            <div class="field-row">
-              <div class="field"><label for="prelim-grade">Prelim Grade (0–100)</label><input type="text" id="prelim-grade" placeholder="e.g., 85" required /></div>
-              <div class="field"><label for="midterm-grade-input">Midterm Grade (0–100)</label><input type="text" id="midterm-grade-input" placeholder="e.g., 88" required /></div>
+            <div class="field">
+              <label for="grade-quiz-scores">Quiz Scores (comma-separated, 0–100)</label>
+              <input type="text" id="grade-quiz-scores" placeholder="e.g., 85, 90, 78" required />
             </div>
-            <div class="field"><label for="final-grade-input">Final Grade (0–100)</label><input type="text" id="final-grade-input" placeholder="e.g., 90" required /></div>
+            <div class="field checkbox-field">
+              <label class="checkbox-label" for="grade-drop-lowest-quiz">
+                <input type="checkbox" id="grade-drop-lowest-quiz" />
+                <span>Drop lowest quiz (applies when checked and 2+ quizzes exist)</span>
+              </label>
+            </div>
+            <div class="field">
+              <label for="grade-activity-scores">Activity Scores (comma-separated, 0–100)</label>
+              <input type="text" id="grade-activity-scores" placeholder="e.g., 88, 94, 86" required />
+            </div>
+            <div class="field-row">
+              <div class="field"><label for="midterm-grade-input">Midterm Grade (0–100)</label><input type="text" id="midterm-grade-input" placeholder="e.g., 88" required /></div>
+              <div class="field"><label for="final-grade-input">Final Grade (0–100)</label><input type="text" id="final-grade-input" placeholder="e.g., 90" required /></div>
+            </div>
             <div id="teacher-feedback" class="feedback-msg hidden" role="status"></div>
             <button type="submit" class="btn btn-primary">Save / Update Grade</button>
           </form>
@@ -290,10 +318,10 @@
         <div class="table-wrapper">
           <table>
             <thead>
-              <tr><th>Student ID</th><th>Student Name</th><th>Section</th><th>Subject</th><th>Prelim</th><th>Midterm</th><th>Final</th><th>Computed %</th><th>Equivalent</th><th>Remarks</th><th>Edit</th></tr>
+              <tr><th>Student ID</th><th>Student Name</th><th>Section</th><th>Subject</th><th>Quiz Avg</th><th>Activity Avg</th><th>Midterm</th><th>Final</th><th>Grade %</th><th>Equivalent</th><th>Remarks</th><th>Edit</th></tr>
             </thead>
             <tbody id="teacher-grades-tbody">
-              <tr class="empty-row"><td colspan="11">No shared grade records loaded yet.</td></tr>
+              <tr class="empty-row"><td colspan="12">No shared grade records loaded yet.</td></tr>
             </tbody>
           </table>
         </div>
@@ -326,10 +354,10 @@
         <div class="table-wrapper">
           <table>
             <thead>
-              <tr><th>Subject Code</th><th>Subject</th><th>Preliminary</th><th>Midterm</th><th>Final</th><th>Grade %</th><th>Equivalent</th><th>Remarks</th></tr>
+              <tr><th>Subject Code</th><th>Subject</th><th>Quiz Avg</th><th>Activity Avg</th><th>Midterm</th><th>Final</th><th>Grade %</th><th>Equivalent</th><th>Remarks</th></tr>
             </thead>
             <tbody id="student-grades-tbody">
-              <tr class="empty-row"><td colspan="8">No grades posted for your account yet.</td></tr>
+              <tr class="empty-row"><td colspan="9">No grades posted for your account yet.</td></tr>
             </tbody>
           </table>
         </div>
@@ -344,7 +372,7 @@
       <p class="login-brand">Northwest Samar State University</p>
       <h1 id="login-modal-title">Portal Sign In</h1>
       <p class="login-intro">Sign in to access your student or instructor portal.</p>
-      <div class="role-switch" role="tablist">
+      <div class="role-switch" id="login-role-switch" role="tablist">
         <button type="button" class="role-btn active" data-login-role="student" id="tab-login-student">Student Login</button>
         <button type="button" class="role-btn" data-login-role="staff" id="tab-login-staff">Instructor / Admin Login</button>
       </div>
@@ -363,6 +391,17 @@
         </div>
         <div id="login-error-box" class="error-box hidden" role="alert"></div>
         <button type="submit" class="btn btn-primary">Sign In</button>
+      </form>
+      <button type="button" id="open-instructor-signup-btn" class="btn btn-outline" style="width: 100%; margin-top: 12px;">Create Instructor Account</button>
+      <form id="instructor-signup-form" class="stack-form hidden">
+        <h2>Create an Instructor Account</h2>
+        <p class="login-intro">Your account is active immediately after creation.</p>
+        <div class="field"><label for="signup-instructor-name">Full Name</label><input type="text" id="signup-instructor-name" autocomplete="name" maxlength="160" required /></div>
+        <div class="field"><label for="signup-instructor-email">Email</label><input type="email" id="signup-instructor-email" autocomplete="email" maxlength="254" required /></div>
+        <div class="field"><label for="signup-instructor-password">Password</label><input type="password" id="signup-instructor-password" autocomplete="new-password" minlength="8" maxlength="1024" required /><small class="hint">At least 8 characters. Use a password you have not used elsewhere.</small></div>
+        <div id="instructor-signup-feedback" class="feedback-msg hidden" role="status" aria-live="polite"></div>
+        <button type="submit" class="btn btn-primary">Create Account</button>
+        <button type="button" id="cancel-instructor-signup-btn" class="btn btn-outline" style="margin-top: 8px;">Back to Sign In</button>
       </form>
     </div>
   </main>
@@ -450,10 +489,6 @@
 
     function computeWeightedGrade(quizAvg, activityAvg, midterm, finalExam) {
       return roundToTwo(quizAvg * WEIGHTS.quizzes + activityAvg * WEIGHTS.activities + midterm * WEIGHTS.midterm + finalExam * WEIGHTS.final);
-    }
-
-    function computeTermCompositeGrade(prelim, midterm, finalExam) {
-      return roundToTwo((Number(prelim) || 0) * 0.25 + (Number(midterm) || 0) * 0.35 + (Number(finalExam) || 0) * 0.40);
     }
 
     function computeGeneralAverage(subjectGrades) {
@@ -560,7 +595,7 @@
       } catch (_err) { return []; }
     }
 
-    let classRecords = loadRecordsFromStorage();
+    let classRecords = [];
     const portalState = { user: null, loginRole: "student", sections: [], subjects: [], students: [], teacherGrades: [], studentGrades: [] };
 
     async function apiRequest(path, options = {}) {
@@ -626,17 +661,28 @@
     }
 
     function setActiveView(viewName) {
+      const isStaff = portalState.user && ["admin", "teacher"].includes(portalState.user.role);
+      if (viewName === "calculator" && !isStaff) {
+        viewName = portalState.user && portalState.user.role === "student" ? "student" : "calculator";
+      }
       document.querySelectorAll(".nav-tab").forEach((btn) => btn.classList.toggle("active", btn.getAttribute("data-view") === viewName));
       document.getElementById("view-calculator").classList.toggle("hidden", viewName !== "calculator");
       document.getElementById("view-teacher").classList.toggle("hidden", viewName !== "teacher");
       document.getElementById("view-student").classList.toggle("hidden", viewName !== "student");
     }
 
+    function hasCalculatorAccess() {
+      return Boolean(portalState.user && ["admin", "teacher"].includes(portalState.user.role));
+    }
+
     function updateAuthUI() {
-      const isStaff = portalState.user && ["admin", "teacher"].includes(portalState.user.role);
+      const isStaff = hasCalculatorAccess();
       const isStudent = portalState.user && portalState.user.role === "student";
       document.getElementById("auth-signed-out").classList.toggle("hidden", Boolean(portalState.user));
       document.getElementById("auth-signed-in").classList.toggle("hidden", !portalState.user);
+      document.getElementById("nav-calculator-tab").classList.toggle("hidden", !isStaff);
+      document.getElementById("calculator-locked-notice").classList.toggle("hidden", isStaff);
+      document.getElementById("calculator-workspace").classList.toggle("hidden", !isStaff);
       if (portalState.user) {
         document.getElementById("current-user-badge").textContent = `${portalState.user.fullName} (${portalState.user.role.toUpperCase()})`;
       }
@@ -644,6 +690,14 @@
       document.getElementById("teacher-workspace").classList.toggle("hidden", !isStaff);
       document.getElementById("student-locked-notice").classList.toggle("hidden", Boolean(isStudent));
       document.getElementById("student-workspace").classList.toggle("hidden", !isStudent);
+      if (isStaff) {
+        classRecords = loadRecordsFromStorage();
+        syncAppState();
+      } else {
+        classRecords = [];
+        renderTable([]);
+        renderStatistics(computeClassStatistics([]));
+      }
     }
 
     function renderTeacherDropdownsAndTable() {
@@ -662,7 +716,7 @@
       document.getElementById("teacher-record-count").textContent = `${portalState.teacherGrades.length} Records`;
       const tbody = document.getElementById("teacher-grades-tbody");
       if (!portalState.teacherGrades.length) {
-        tbody.innerHTML = `<tr class="empty-row"><td colspan="11">No shared grade records yet.</td></tr>`;
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="12">No shared grade records yet.</td></tr>`;
         return;
       }
       tbody.innerHTML = portalState.teacherGrades.map((row) => `
@@ -671,13 +725,14 @@
           <td><strong>${escapeHtml(row.studentName || "")}</strong></td>
           <td>${escapeHtml(row.sectionCode || "—")}</td>
           <td>${escapeHtml(row.subjectCode || "")}</td>
-          <td>${Number(row.prelimGrade).toFixed(2)}</td>
+          <td>${Number(row.quizAvg).toFixed(2)}</td>
+          <td>${Number(row.activityAvg).toFixed(2)}</td>
           <td>${Number(row.midtermGrade).toFixed(2)}</td>
           <td>${Number(row.finalGrade).toFixed(2)}</td>
           <td><strong>${Number(row.gradePercent).toFixed(2)}%</strong></td>
           <td>${escapeHtml(row.equivalent)}</td>
           <td><span class="${row.remarks === "Passed" ? "pill-passed" : "pill-failed"}">${escapeHtml(row.remarks)}</span></td>
-          <td><button type="button" class="edit-grade-btn" data-student-id="${row.studentUserId}" data-subject-id="${row.subjectId}" data-prelim="${row.prelimGrade}" data-midterm="${row.midtermGrade}" data-final="${row.finalGrade}">Edit</button></td>
+          <td><button type="button" class="edit-grade-btn" data-student-id="${row.studentUserId}" data-subject-id="${row.subjectId}" data-quizzes="${escapeHtml(row.quizScores.join(", "))}" data-activities="${escapeHtml(row.activityScores.join(", "))}" data-drop-lowest="${row.dropLowestQuiz}" data-midterm="${row.midtermGrade}" data-final="${row.finalGrade}">Edit</button></td>
         </tr>`).join("");
     }
 
@@ -690,14 +745,15 @@
       document.getElementById("portal-general-equiv").textContent = `GWA Equiv: ${toEquivalent(genAvg)}`;
       const tbody = document.getElementById("student-grades-tbody");
       if (!portalState.studentGrades.length) {
-        tbody.innerHTML = `<tr class="empty-row"><td colspan="8">No grades posted for your account yet.</td></tr>`;
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="9">No grades posted for your account yet.</td></tr>`;
         return;
       }
       tbody.innerHTML = portalState.studentGrades.map((r) => `
         <tr>
           <td>${escapeHtml(r.subjectCode || "")}</td>
           <td><strong>${escapeHtml(r.subjectTitle || "")}</strong></td>
-          <td>${Number(r.prelimGrade).toFixed(2)}</td>
+          <td>${Number(r.quizAvg).toFixed(2)}</td>
+          <td>${Number(r.activityAvg).toFixed(2)}</td>
           <td>${Number(r.midtermGrade).toFixed(2)}</td>
           <td>${Number(r.finalGrade).toFixed(2)}</td>
           <td><strong>${Number(r.gradePercent).toFixed(2)}%</strong></td>
@@ -733,8 +789,15 @@
       document.getElementById("login-staff-id").required = isStaff;
     }
 
+    function setInstructorSignupMode(isOpen) {
+      document.getElementById("login-role-switch").classList.toggle("hidden", isOpen);
+      document.getElementById("login-form").classList.toggle("hidden", isOpen);
+      document.getElementById("open-instructor-signup-btn").classList.toggle("hidden", isOpen);
+      document.getElementById("instructor-signup-form").classList.toggle("hidden", !isOpen);
+      if (isOpen) document.getElementById("signup-instructor-name").focus();
+    }
+
     document.addEventListener("DOMContentLoaded", async () => {
-      syncAppState();
       const welcomeScreen = document.getElementById("welcome-screen");
       const appInterface = document.getElementById("app-interface");
       document.getElementById("enter-app-btn").addEventListener("click", () => {
@@ -750,17 +813,24 @@
       const openLoginButton = document.getElementById("open-login-btn");
       openLoginButton.addEventListener("click", () => {
         loginErrorBox.classList.add("hidden");
+        setInstructorSignupMode(false);
         workspaceContent.classList.add("hidden");
         loginScreen.classList.remove("hidden");
         document.getElementById(portalState.loginRole === "staff" ? "login-staff-id" : "login-identifier").focus();
       });
       document.getElementById("close-login-btn").addEventListener("click", () => {
+        setInstructorSignupMode(false);
         loginScreen.classList.add("hidden");
         workspaceContent.classList.remove("hidden");
         openLoginButton.focus();
       });
       document.getElementById("tab-login-student").addEventListener("click", () => setLoginMode("student"));
       document.getElementById("tab-login-staff").addEventListener("click", () => setLoginMode("staff"));
+      document.getElementById("open-instructor-signup-btn").addEventListener("click", () => {
+        document.getElementById("instructor-signup-feedback").classList.add("hidden");
+        setInstructorSignupMode(true);
+      });
+      document.getElementById("cancel-instructor-signup-btn").addEventListener("click", () => setInstructorSignupMode(false));
 
       document.getElementById("login-form").addEventListener("submit", async (e) => {
         e.preventDefault();
@@ -772,6 +842,7 @@
           portalState.user = data.user;
           loginScreen.classList.add("hidden");
           workspaceContent.classList.remove("hidden");
+          setInstructorSignupMode(false);
           document.getElementById("login-form").reset();
           updateAuthUI();
           await loadRoleData();
@@ -809,6 +880,48 @@
         } catch (err) { fb.textContent = err.message; fb.classList.remove("hidden"); }
       });
 
+      document.getElementById("instructor-account-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fb = document.getElementById("instructor-feedback");
+        try {
+          const account = await apiRequest("/api/teacher/instructors", {
+            method: "POST",
+            body: JSON.stringify({
+              email: document.getElementById("instructor-email").value.trim(),
+              fullName: document.getElementById("instructor-full-name").value.trim(),
+              password: document.getElementById("instructor-password").value
+            })
+          });
+          e.target.reset();
+          fb.textContent = `Instructor account created for ${account.email}.`;
+          fb.classList.remove("hidden");
+        } catch (err) {
+          fb.textContent = err.message;
+          fb.classList.remove("hidden");
+        }
+      });
+
+      document.getElementById("instructor-signup-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const fb = document.getElementById("instructor-signup-feedback");
+        try {
+          const result = await apiRequest("/api/auth/instructor-signup", {
+            method: "POST",
+            body: JSON.stringify({
+              fullName: document.getElementById("signup-instructor-name").value.trim(),
+              email: document.getElementById("signup-instructor-email").value.trim(),
+              password: document.getElementById("signup-instructor-password").value
+            })
+          });
+          e.target.reset();
+          fb.textContent = result.message;
+          fb.classList.remove("hidden");
+        } catch (err) {
+          fb.textContent = err.message;
+          fb.classList.remove("hidden");
+        }
+      });
+
       document.getElementById("section-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         const fb = document.getElementById("teacher-feedback");
@@ -839,18 +952,27 @@
       document.getElementById("teacher-grade-form").addEventListener("submit", async (e) => {
         e.preventDefault();
         const fb = document.getElementById("teacher-feedback");
-        const p = parseSingleScore(document.getElementById("prelim-grade").value);
+        const q = parseScoreList(document.getElementById("grade-quiz-scores").value);
+        const a = parseScoreList(document.getElementById("grade-activity-scores").value);
         const m = parseSingleScore(document.getElementById("midterm-grade-input").value);
         const f = parseSingleScore(document.getElementById("final-grade-input").value);
-        if (!p.valid || !m.valid || !f.valid) {
-          fb.textContent = "Prelim, Midterm, and Final grades must be valid numbers from 0 to 100.";
+        if (!q.valid || !a.valid || !m.valid || !f.valid) {
+          fb.textContent = "Enter at least one valid 0–100 quiz and activity score, plus valid 0–100 Midterm and Final grades.";
           fb.classList.remove("hidden");
           return;
         }
         try {
           await apiRequest("/api/teacher/grades", {
             method: "PUT",
-            body: JSON.stringify({ studentUserId: document.getElementById("grade-student-select").value, subjectId: document.getElementById("grade-subject-select").value, prelimGrade: p.value, midtermGrade: m.value, finalGrade: f.value })
+            body: JSON.stringify({
+              studentUserId: document.getElementById("grade-student-select").value,
+              subjectId: document.getElementById("grade-subject-select").value,
+              quizScores: q.scores.join(", "),
+              activityScores: a.scores.join(", "),
+              dropLowestQuiz: document.getElementById("grade-drop-lowest-quiz").checked,
+              midtermGrade: m.value,
+              finalGrade: f.value
+            })
           });
           await loadRoleData();
           fb.textContent = "Student grade saved and recalculated.";
@@ -863,7 +985,9 @@
         if (!btn) return;
         document.getElementById("grade-student-select").value = btn.getAttribute("data-student-id");
         document.getElementById("grade-subject-select").value = btn.getAttribute("data-subject-id");
-        document.getElementById("prelim-grade").value = btn.getAttribute("data-prelim");
+        document.getElementById("grade-quiz-scores").value = btn.getAttribute("data-quizzes");
+        document.getElementById("grade-activity-scores").value = btn.getAttribute("data-activities");
+        document.getElementById("grade-drop-lowest-quiz").checked = btn.getAttribute("data-drop-lowest") === "true";
         document.getElementById("midterm-grade-input").value = btn.getAttribute("data-midterm");
         document.getElementById("final-grade-input").value = btn.getAttribute("data-final");
         document.getElementById("teacher-grade-form").scrollIntoView({ behavior: "smooth" });
@@ -871,6 +995,7 @@
 
       document.getElementById("grade-form").addEventListener("submit", (e) => {
         e.preventDefault();
+        if (!hasCalculatorAccess()) return;
         const res = createStudentRecord({
           name: document.getElementById("student-name").value,
           rawQuizzes: document.getElementById("quiz-scores").value,
@@ -887,6 +1012,7 @@
       });
 
       document.getElementById("load-sample-btn").addEventListener("click", () => {
+        if (!hasCalculatorAccess()) return;
         const samples = [
           { name: "Maria Santos", rawQuizzes: "70, 90, 88, 92", rawActivities: "90, 95, 92", rawMidterm: "89", rawFinal: "93", dropLowestQuiz: true },
           { name: "Jose Reyes", rawQuizzes: "72, 75, 70", rawActivities: "74, 76, 72", rawMidterm: "71", rawFinal: "73", dropLowestQuiz: false },
@@ -899,8 +1025,14 @@
         syncAppState();
       });
 
-      document.getElementById("clear-record-btn").addEventListener("click", () => { classRecords = []; renderErrors([]); syncAppState(); });
+      document.getElementById("clear-record-btn").addEventListener("click", () => {
+        if (!hasCalculatorAccess()) return;
+        classRecords = [];
+        renderErrors([]);
+        syncAppState();
+      });
       document.getElementById("record-tbody").addEventListener("click", (e) => {
+        if (!hasCalculatorAccess()) return;
         const btn = e.target.closest(".delete-btn");
         if (!btn) return;
         classRecords = classRecords.filter((r) => r.id !== btn.getAttribute("data-id"));
@@ -916,11 +1048,15 @@
           updateAuthUI();
           await loadRoleData();
           setActiveView(me.user.role === "student" ? "student" : "teacher");
+        } else {
+          updateAuthUI();
+          setActiveView("calculator");
         }
       } catch (_err) {
-        bannerLabel.textContent = "Offline / Local Calculator mode";
+        bannerLabel.textContent = "Offline / Instructor Login Required";
         updateAuthUI();
-            }
+        setActiveView("calculator");
+      }
     });
   </script>
 </body>
