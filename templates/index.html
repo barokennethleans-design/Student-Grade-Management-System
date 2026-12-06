@@ -118,7 +118,6 @@
       <button type="button" class="btn btn-primary welcome-enter" id="enter-app-btn" aria-controls="app-interface">Enter Website</button>
     </div>
   </section>
-
   <div id="app-interface" class="hidden" aria-hidden="true">
   <div id="workspace-content">
   <header class="app-header">
@@ -250,7 +249,7 @@
             <div class="field"><label for="acct-password">Initial Password</label><input type="password" id="acct-password" placeholder="At least 8 characters" required /></div>
             <button type="submit" class="btn btn-primary">Save Student Account</button>
           </form>
-          <form id="instructor-account-form" class="stack-form compact-block" style="margin-top: 20px;">
+          <form id="instructor-account-form" class="stack-form compact-block hidden" style="margin-top: 20px;">
             <h3>Create Instructor Account</h3>
             <div class="field"><label for="instructor-email">Instructor Email</label><input type="email" id="instructor-email" autocomplete="email" required /></div>
             <div class="field"><label for="instructor-full-name">Full Name</label><input type="text" id="instructor-full-name" autocomplete="name" required /></div>
@@ -326,6 +325,36 @@
           </table>
         </div>
       </section>
+      <section class="card table-card hidden" id="admin-users-panel" style="margin-top: 24px;">
+        <div class="table-header">
+          <h2>Administrator: Manage All Accounts</h2>
+          <span class="badge">Admin Only</span>
+        </div>
+        <p class="hint">Only administrators can change roles or delete accounts. Deleting a student also deletes their grade records. At least one administrator must remain.</p>
+        <div id="admin-users-feedback" class="feedback-msg hidden" role="status" aria-live="polite"></div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr><th>Name</th><th>Role</th><th>Instructor Email</th><th>Student ID</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="admin-users-tbody">
+              <tr class="empty-row"><td colspan="5">No accounts loaded.</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <h3 style="margin-top: 24px;">Pending Instructor Account Requests</h3>
+        <div id="admin-requests-feedback" class="feedback-msg hidden" role="status" aria-live="polite"></div>
+        <div class="table-wrapper">
+          <table>
+            <thead>
+              <tr><th>Applicant</th><th>Email</th><th>Requested</th><th>Actions</th></tr>
+            </thead>
+            <tbody id="admin-requests-tbody">
+              <tr class="empty-row"><td colspan="4">No pending requests.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   </section>
 
@@ -392,15 +421,15 @@
         <div id="login-error-box" class="error-box hidden" role="alert"></div>
         <button type="submit" class="btn btn-primary">Sign In</button>
       </form>
-      <button type="button" id="open-instructor-signup-btn" class="btn btn-outline" style="width: 100%; margin-top: 12px;">Create Instructor Account</button>
+      <button type="button" id="open-instructor-signup-btn" class="btn btn-outline" style="width: 100%; margin-top: 12px;">Request Instructor Account</button>
       <form id="instructor-signup-form" class="stack-form hidden">
-        <h2>Create an Instructor Account</h2>
-        <p class="login-intro">Your account is active immediately after creation.</p>
+        <h2>Request an Instructor Account</h2>
+        <p class="login-intro">An administrator must approve your request before you can sign in.</p>
         <div class="field"><label for="signup-instructor-name">Full Name</label><input type="text" id="signup-instructor-name" autocomplete="name" maxlength="160" required /></div>
         <div class="field"><label for="signup-instructor-email">Email</label><input type="email" id="signup-instructor-email" autocomplete="email" maxlength="254" required /></div>
-        <div class="field"><label for="signup-instructor-password">Password</label><input type="password" id="signup-instructor-password" autocomplete="new-password" minlength="8" maxlength="1024" required /><small class="hint">At least 8 characters. Use a password you have not used elsewhere.</small></div>
+        <div class="field"><label for="signup-instructor-password">Password</label><input type="password" id="signup-instructor-password" autocomplete="new-password" minlength="8" maxlength="1024" required /><small class="hint">At least 8 characters.</small></div>
         <div id="instructor-signup-feedback" class="feedback-msg hidden" role="status" aria-live="polite"></div>
-        <button type="submit" class="btn btn-primary">Create Account</button>
+        <button type="submit" class="btn btn-primary">Submit Account Request</button>
         <button type="button" id="cancel-instructor-signup-btn" class="btn btn-outline" style="margin-top: 8px;">Back to Sign In</button>
       </form>
     </div>
@@ -596,7 +625,7 @@
     }
 
     let classRecords = [];
-    const portalState = { user: null, loginRole: "student", sections: [], subjects: [], students: [], teacherGrades: [], studentGrades: [] };
+    const portalState = { user: null, loginRole: "student", sections: [], subjects: [], students: [], teacherGrades: [], studentGrades: [], adminUsers: [], pendingInstructorRequests: [] };
 
     async function apiRequest(path, options = {}) {
       const method = (options.method || "GET").toUpperCase();
@@ -653,6 +682,49 @@
         </tr>`).join("");
     }
 
+    function renderInstructorRequests() {
+        const tbody = document.getElementById("admin-requests-tbody");
+        if (!portalState.pendingInstructorRequests.length) {
+          tbody.innerHTML = `<tr class="empty-row"><td colspan="4">No pending requests.</td></tr>`;
+          return;
+        }
+        tbody.innerHTML = portalState.pendingInstructorRequests.map((item) => `
+          <tr data-request-id="${item.id}">
+            <td>${escapeHtml(item.fullName)}</td>
+            <td>${escapeHtml(item.email)}</td>
+            <td>${new Date(item.requestedAt * 1000).toLocaleString()}</td>
+            <td>
+              <button type="button" class="edit-grade-btn instructor-request-approve">Approve</button>
+              <button type="button" class="delete-btn instructor-request-reject">Reject</button>
+            </td>
+          </tr>`).join("");
+    }
+
+    function renderAdminUsers() {
+      const tbody = document.getElementById("admin-users-tbody");
+      if (!portalState.adminUsers.length) {
+        tbody.innerHTML = `<tr class="empty-row"><td colspan="5">No accounts found.</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = portalState.adminUsers.map((user) => `
+        <tr data-user-id="${user.id}">
+          <td><input class="admin-user-name" type="text" maxlength="160" value="${escapeHtml(user.fullName)}" aria-label="Full name" /></td>
+          <td>
+            <select class="admin-user-role select-input" aria-label="Account role">
+              <option value="student"${user.role === "student" ? " selected" : ""}>Student</option>
+              <option value="teacher"${user.role === "teacher" ? " selected" : ""}>Teacher</option>
+              <option value="admin"${user.role === "admin" ? " selected" : ""}>Admin</option>
+            </select>
+          </td>
+          <td><input class="admin-user-email" type="email" maxlength="254" value="${escapeHtml(user.email)}" aria-label="Instructor email" /></td>
+          <td><input class="admin-user-student-id" type="text" maxlength="80" value="${escapeHtml(user.studentId)}" aria-label="Student ID" /></td>
+          <td>
+            <button type="button" class="edit-grade-btn admin-user-save">Save</button>
+            <button type="button" class="delete-btn admin-user-delete">Delete</button>
+          </td>
+        </tr>`).join("");
+    }
+
     function syncAppState() {
       classRecords = rankStudentsBubbleSort(classRecords);
       saveRecordsToStorage(classRecords);
@@ -678,6 +750,7 @@
     function updateAuthUI() {
       const isStaff = hasCalculatorAccess();
       const isStudent = portalState.user && portalState.user.role === "student";
+      const isAdmin = portalState.user && portalState.user.role === "admin";
       document.getElementById("auth-signed-out").classList.toggle("hidden", Boolean(portalState.user));
       document.getElementById("auth-signed-in").classList.toggle("hidden", !portalState.user);
       document.getElementById("nav-calculator-tab").classList.toggle("hidden", !isStaff);
@@ -688,6 +761,8 @@
       }
       document.getElementById("teacher-locked-notice").classList.toggle("hidden", Boolean(isStaff));
       document.getElementById("teacher-workspace").classList.toggle("hidden", !isStaff);
+      document.getElementById("instructor-account-form").classList.toggle("hidden", !isAdmin);
+      document.getElementById("admin-users-panel").classList.toggle("hidden", !isAdmin);
       document.getElementById("student-locked-notice").classList.toggle("hidden", Boolean(isStudent));
       document.getElementById("student-workspace").classList.toggle("hidden", !isStudent);
       if (isStaff) {
@@ -771,6 +846,19 @@
         portalState.students = data.students || [];
         portalState.teacherGrades = data.grades || [];
         renderTeacherDropdownsAndTable();
+        if (portalState.user.role === "admin") {
+          const [adminData, requestsData] = await Promise.all([
+            apiRequest("/api/admin/users"),
+            apiRequest("/api/admin/instructor-requests")
+          ]);
+          portalState.adminUsers = adminData.users || [];
+          portalState.pendingInstructorRequests = requestsData.requests || [];
+          renderAdminUsers();
+          renderInstructorRequests();
+        } else {
+          portalState.adminUsers = [];
+          portalState.pendingInstructorRequests = [];
+        }
       } else if (portalState.user.role === "student") {
         const data = await apiRequest("/api/student/portal");
         portalState.studentGrades = data.grades || [];
@@ -853,11 +941,56 @@
         }
       });
 
+      document.getElementById("instructor-signup-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const feedback = document.getElementById("instructor-signup-feedback");
+        try {
+          const result = await apiRequest("/api/auth/instructor-signup", {
+            method: "POST",
+            body: JSON.stringify({
+              fullName: document.getElementById("signup-instructor-name").value.trim(),
+              email: document.getElementById("signup-instructor-email").value.trim(),
+              password: document.getElementById("signup-instructor-password").value
+            })
+          });
+          e.target.reset();
+          feedback.textContent = result.message;
+        } catch (err) {
+          feedback.textContent = err.message;
+        }
+        feedback.classList.remove("hidden");
+      });
+
       document.getElementById("logout-btn").addEventListener("click", async () => {
         try { await apiRequest("/api/auth/logout", { method: "POST" }); } catch (_err) {}
         portalState.user = null;
         updateAuthUI();
         setActiveView("calculator");
+      });
+
+      document.getElementById("admin-requests-tbody").addEventListener("click", async (e) => {
+        const row = e.target.closest("tr[data-request-id]");
+        if (!row) return;
+        const feedback = document.getElementById("admin-requests-feedback");
+        const requestId = row.getAttribute("data-request-id");
+        const approve = e.target.closest(".instructor-request-approve");
+        const reject = e.target.closest(".instructor-request-reject");
+        if (!approve && !reject) return;
+        if (reject && !window.confirm("Reject and remove this instructor account request?")) return;
+        try {
+          const action = approve ? "approve" : "reject";
+          await apiRequest(`/api/admin/instructor-requests/${requestId}/${action}`, {
+            method: "POST",
+            body: JSON.stringify({})
+          });
+          await loadRoleData();
+          feedback.textContent = approve
+            ? "Instructor account approved. The applicant can now sign in with their requested credentials."
+            : "Instructor account request rejected.";
+        } catch (err) {
+          feedback.textContent = err.message;
+        }
+        feedback.classList.remove("hidden");
       });
 
       document.getElementById("student-account-form").addEventListener("submit", async (e) => {
@@ -893,28 +1026,8 @@
             })
           });
           e.target.reset();
+          await loadRoleData();
           fb.textContent = `Instructor account created for ${account.email}.`;
-          fb.classList.remove("hidden");
-        } catch (err) {
-          fb.textContent = err.message;
-          fb.classList.remove("hidden");
-        }
-      });
-
-      document.getElementById("instructor-signup-form").addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const fb = document.getElementById("instructor-signup-feedback");
-        try {
-          const result = await apiRequest("/api/auth/instructor-signup", {
-            method: "POST",
-            body: JSON.stringify({
-              fullName: document.getElementById("signup-instructor-name").value.trim(),
-              email: document.getElementById("signup-instructor-email").value.trim(),
-              password: document.getElementById("signup-instructor-password").value
-            })
-          });
-          e.target.reset();
-          fb.textContent = result.message;
           fb.classList.remove("hidden");
         } catch (err) {
           fb.textContent = err.message;
@@ -991,6 +1104,46 @@
         document.getElementById("midterm-grade-input").value = btn.getAttribute("data-midterm");
         document.getElementById("final-grade-input").value = btn.getAttribute("data-final");
         document.getElementById("teacher-grade-form").scrollIntoView({ behavior: "smooth" });
+      });
+
+      document.getElementById("admin-users-tbody").addEventListener("click", async (e) => {
+        const row = e.target.closest("tr[data-user-id]");
+        if (!row) return;
+        const feedback = document.getElementById("admin-users-feedback");
+        const userId = row.getAttribute("data-user-id");
+        if (e.target.closest(".admin-user-save")) {
+          try {
+            const result = await apiRequest(`/api/admin/users/${userId}`, {
+              method: "PUT",
+              body: JSON.stringify({
+                fullName: row.querySelector(".admin-user-name").value.trim(),
+                role: row.querySelector(".admin-user-role").value,
+                email: row.querySelector(".admin-user-email").value.trim(),
+                studentId: row.querySelector(".admin-user-student-id").value.trim()
+              })
+            });
+            if (portalState.user && String(portalState.user.id) === userId) {
+              portalState.user.fullName = result.user.fullName;
+              updateAuthUI();
+            }
+            await loadRoleData();
+            feedback.textContent = "Account updated. The account must sign in again.";
+          } catch (err) {
+            feedback.textContent = err.message;
+          }
+          feedback.classList.remove("hidden");
+        } else if (e.target.closest(".admin-user-delete")) {
+          const user = portalState.adminUsers.find((item) => String(item.id) === userId);
+          if (!user || !window.confirm(`Delete ${user.fullName} (${user.role})? This cannot be undone. Student grade records will also be deleted.`)) return;
+          try {
+            await apiRequest(`/api/admin/users/${userId}`, { method: "DELETE" });
+            await loadRoleData();
+            feedback.textContent = "Account deleted.";
+          } catch (err) {
+            feedback.textContent = err.message;
+          }
+          feedback.classList.remove("hidden");
+        }
       });
 
       document.getElementById("grade-form").addEventListener("submit", (e) => {

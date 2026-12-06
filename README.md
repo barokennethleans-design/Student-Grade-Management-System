@@ -12,6 +12,9 @@ the Python app serves that page and its JSON API.
   statistics, ranking, and grade equivalents.
 - Teacher login and management of sections, subjects, student accounts, and
   grades.
+- Administrator-only account management: update account names and roles, and
+  delete accounts. Deleting a student also deletes that student's grade rows;
+  the last administrator cannot be demoted or deleted.
 - Student login and read-only personal grade portal.
 - Grades use Quiz Avg (30%), Activity Avg (20%), Midterm (20%), and Final (30%);
   quizzes can optionally drop the lowest score.
@@ -46,7 +49,7 @@ empty; existing account, section, and subject rows are not replaced.
 Before creating the additional session and login-throttling tables, startup makes
 a one-time SQLite backup named `data/database.sqlite.pre-flask-migration.bak`.
 
-There are no accounts in the current SQLite file. To create a teacher account,
+There are no accounts in the bundled SQLite file. To create a teacher account,
 set `BOOTSTRAP_TEACHER_EMAIL`, `BOOTSTRAP_TEACHER_NAME`, and
 `BOOTSTRAP_TEACHER_PASSWORD` in `.env` (password must have at least 8 characters),
 then run:
@@ -55,14 +58,15 @@ then run:
 flask --app app create-teacher
 ```
 
-The password is hashed using the same scrypt parameters and stored format as the
-former Node backend. Instructors can create student and additional instructor
-accounts from the dashboard. The Portal Login screen also allows public
-instructor self-registration. A successful registration is immediately active
-with the teacher role, so anyone who can reach the site can create an instructor
-account. Keep this enabled only if open instructor registration is intended.
-There is no student self-registration. Remove the bootstrap password from `.env`
-after creating the initial account.
+The password is hashed using scrypt. Teachers can create student accounts. Instructor applicants can submit a
+request, but cannot sign in until an administrator approves it. Admins can
+approve or reject pending requests, create instructors directly, and manage
+account roles. A rejected request is removed, allowing the applicant to submit
+again. To promote an existing instructor account to administrator and set its
+password using a hidden prompt, run
+`flask --app app promote-admin instructor@example.com`. The command revokes that
+account's existing sessions. There is no student self-registration. Remove
+bootstrap credentials from `.env` after account creation.
 
 Run the test suite with `python -m pytest`.
 
@@ -122,9 +126,12 @@ teacher account, add
 `BOOTSTRAP_TEACHER_EMAIL`, `BOOTSTRAP_TEACHER_NAME`, and
 `BOOTSTRAP_TEACHER_PASSWORD` to `.env`, run
 `flask --app app create-teacher` from the project directory while the virtualenv
-is active, then remove those bootstrap settings from `.env`. Public instructor
-sign-up creates active teacher accounts immediately. Keep `.env` private and
-back up the database regularly. See the
+is active, then remove those bootstrap settings from `.env`. Promote an existing
+instructor account with `flask --app app promote-admin instructor@example.com`;
+the command prompts for the new password without echoing it and revokes existing
+sessions. Applicant account requests remain pending until approved in the Admin
+Dashboard; unapproved applicants cannot sign in. Keep `.env` private and back
+up the database regularly. See the
 [PythonAnywhere Flask guide](https://help.pythonanywhere.com/pages/Flask/) for
 their current setup details.
 

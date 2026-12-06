@@ -96,6 +96,16 @@ def initialize_database(path):
                 section_id INTEGER REFERENCES sections(id) ON DELETE SET NULL,
                 password_hash TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS instructor_signup_requests (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                full_name TEXT NOT NULL,
+                password_hash TEXT NOT NULL,
+                requested_at INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                reviewed_at INTEGER,
+                reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+            );
             CREATE TABLE IF NOT EXISTS grades (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 student_user_id INTEGER NOT NULL REFERENCES users(id),
@@ -185,26 +195,30 @@ def initialize_database(path):
         connection.execute(
             "CREATE INDEX IF NOT EXISTS idx_grades_student_user_id ON grades(student_user_id)"
         )
-        legacy_requests = connection.execute(
-            """
-            SELECT 1 FROM sqlite_master
-            WHERE type = 'table' AND name = 'instructor_signup_requests'
-            """
-        ).fetchone()
-        if legacy_requests:
+        request_columns = {
+            row["name"]
+            for row in connection.execute(
+                "PRAGMA table_info(instructor_signup_requests)"
+            ).fetchall()
+        }
+        if "status" not in request_columns:
             connection.execute(
                 """
-                INSERT INTO users
-                    (role, username_or_email, student_id, full_name, section_id, password_hash)
-                SELECT 'teacher', signup.email, NULL, signup.full_name, NULL, signup.password_hash
-                FROM instructor_signup_requests AS signup
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM users
-                    WHERE lower(coalesce(username_or_email, '')) = lower(signup.email)
-                )
+                ALTER TABLE instructor_signup_requests
+                ADD COLUMN status TEXT NOT NULL DEFAULT 'pending'
                 """
             )
-            connection.execute("DELETE FROM instructor_signup_requests")
+        if "reviewed_at" not in request_columns:
+            connection.execute(
+                "ALTER TABLE instructor_signup_requests ADD COLUMN reviewed_at INTEGER"
+            )
+        if "reviewed_by" not in request_columns:
+            connection.execute(
+                """
+                ALTER TABLE instructor_signup_requests
+                ADD COLUMN reviewed_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+                """
+            )
         if connection.execute("SELECT COUNT(*) FROM sections").fetchone()[0] == 0:
             connection.execute(
                 "INSERT INTO sections (code, term) VALUES (?, ?)",
@@ -602,11 +616,27 @@ def create_app(test_config=None):
             ).fetchone()
 
         if row is None or not verify_password(password, row["password_hash"]):
+            pending = None
+            if role_mode == "staff":
+                pending = db.execute(
+                    """
+                    SELECT password_hash FROM instructor_signup_requests
+                    WHERE status = 'pending' AND lower(email) = ?
+                    """,
+                    (normalized_id,),
+                ).fetchone()
             db.execute(
                 "INSERT INTO login_attempts (ip_hash, attempted_at) VALUES (?, ?)",
                 (rate_key, now),
             )
             db.commit()
+            if pending and verify_password(password, pending["password_hash"]):
+                return (
+                    jsonify(
+                        message="Your instructor account request is awaiting administrator approval."
+                    ),
+                    403,
+                )
             app.logger.info("Rejected portal login")
             return jsonify(message="Invalid credentials."), 401
 
@@ -912,7 +942,7 @@ def create_app(test_config=None):
             )
             db.commit()
             response = jsonify(
-                message="Too many instructor sign-up attempts. Please try again later."
+                message="Too many instructor account requests. Please try again later."
             )
             response.headers["Retry-After"] = str(retry_after)
             return response, 429
@@ -931,46 +961,60 @@ def create_app(test_config=None):
                 400,
             )
         email, full_name, password = values
-        password_hash = hash_password(password)
-
         db.execute("BEGIN IMMEDIATE")
-        existing_user = db.execute(
+        if db.execute(
             """
             SELECT 1 FROM users
             WHERE lower(coalesce(username_or_email, '')) = ?
             LIMIT 1
             """,
             (email,),
-        ).fetchone()
-        if existing_user:
+        ).fetchone():
             db.rollback()
-            return (
-                jsonify(message="An account already uses this email address."),
-                409,
-            )
+            return jsonify(message="An account already uses that email address."), 409
 
-        cursor = db.execute(
+        existing_request = db.execute(
             """
-            INSERT INTO users
-                (role, username_or_email, student_id, full_name, section_id, password_hash)
-            VALUES ('teacher', ?, NULL, ?, NULL, ?)
+            SELECT id, status FROM instructor_signup_requests
+            WHERE lower(email) = ?
             """,
-            (email, full_name, password_hash),
-        )
+            (email,),
+        ).fetchone()
+        if existing_request and existing_request["status"] == "pending":
+            db.rollback()
+            return jsonify(message="An instructor account request is already pending."), 409
+
+        if existing_request:
+            db.execute(
+                """
+                UPDATE instructor_signup_requests
+                SET full_name = ?, password_hash = ?, requested_at = ?,
+                    status = 'pending', reviewed_at = NULL, reviewed_by = NULL
+                WHERE id = ?
+                """,
+                (full_name, hash_password(password), now, existing_request["id"]),
+            )
+        else:
+            db.execute(
+                """
+                INSERT INTO instructor_signup_requests
+                    (email, full_name, password_hash, requested_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (email, full_name, hash_password(password), now),
+            )
         db.commit()
         return (
             jsonify(
-                id=cursor.lastrowid,
-                role="teacher",
                 email=email,
                 fullName=full_name,
-                message="Instructor account created. You can sign in now.",
+                message="Instructor account request submitted. You can sign in after an administrator approves it.",
             ),
             201,
         )
 
     @app.post("/api/teacher/instructors")
-    @require_role("teacher", "admin")
+    @require_role("admin")
     def create_instructor():
         values = _instructor_account_values(_json_body())
         if values is None:
@@ -1014,6 +1058,257 @@ def create_app(test_config=None):
             ),
             201,
         )
+
+    @app.get("/api/admin/users")
+    @require_role("admin")
+    def list_users():
+        rows = get_db().execute(
+            """
+            SELECT id, role, username_or_email, student_id, full_name, section_id
+            FROM users
+            ORDER BY lower(full_name), id
+            """
+        ).fetchall()
+        return jsonify(
+            users=[
+                {
+                    "id": row["id"],
+                    "role": _normalize_role(row["role"]),
+                    "email": row["username_or_email"] or "",
+                    "studentId": row["student_id"] or "",
+                    "fullName": row["full_name"],
+                    "sectionId": row["section_id"],
+                }
+                for row in rows
+            ]
+        )
+
+    @app.get("/api/admin/instructor-requests")
+    @require_role("admin")
+    def list_instructor_requests():
+        rows = get_db().execute(
+            """
+            SELECT id, email, full_name, requested_at
+            FROM instructor_signup_requests
+            WHERE status = 'pending'
+            ORDER BY requested_at, id
+            """
+        ).fetchall()
+        return jsonify(
+            requests=[
+                {
+                    "id": row["id"],
+                    "email": row["email"],
+                    "fullName": row["full_name"],
+                    "requestedAt": row["requested_at"],
+                }
+                for row in rows
+            ]
+        )
+
+    @app.post("/api/admin/instructor-requests/<int:request_id>/approve")
+    @require_role("admin")
+    def approve_instructor_request(request_id):
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        signup = db.execute(
+            """
+            SELECT id, email, full_name, password_hash
+            FROM instructor_signup_requests
+            WHERE id = ? AND status = 'pending'
+            """,
+            (request_id,),
+        ).fetchone()
+        if signup is None:
+            db.rollback()
+            return jsonify(message="Pending instructor request not found."), 404
+        if db.execute(
+            """
+            SELECT 1 FROM users
+            WHERE lower(coalesce(username_or_email, '')) = ?
+            LIMIT 1
+            """,
+            (signup["email"].lower(),),
+        ).fetchone():
+            db.rollback()
+            return jsonify(message="An account already uses this email address."), 409
+        cursor = db.execute(
+            """
+            INSERT INTO users
+                (role, username_or_email, student_id, full_name, section_id, password_hash)
+            VALUES ('teacher', ?, NULL, ?, NULL, ?)
+            """,
+            (signup["email"], signup["full_name"], signup["password_hash"]),
+        )
+        db.execute(
+            """
+            UPDATE instructor_signup_requests
+            SET status = 'approved', reviewed_at = ?, reviewed_by = ?,
+                password_hash = ''
+            WHERE id = ?
+            """,
+            (int(time.time()), g.user["id"], request_id),
+        )
+        db.commit()
+        return jsonify(
+            account={
+                "id": cursor.lastrowid,
+                "role": "teacher",
+                "email": signup["email"],
+                "fullName": signup["full_name"],
+            }
+        )
+
+    @app.post("/api/admin/instructor-requests/<int:request_id>/reject")
+    @require_role("admin")
+    def reject_instructor_request(request_id):
+        db = get_db()
+        cursor = db.execute(
+            """
+            DELETE FROM instructor_signup_requests
+            WHERE id = ? AND status = 'pending'
+            """,
+            (request_id,),
+        )
+        db.commit()
+        if cursor.rowcount == 0:
+            return jsonify(message="Pending instructor request not found."), 404
+        return jsonify(ok=True)
+
+    @app.put("/api/admin/users/<int:user_id>")
+    @require_role("admin")
+    def update_user(user_id):
+        body = _json_body()
+        role = body.get("role")
+        email = body.get("email", "")
+        student_id = body.get("studentId", "")
+        full_name = body.get("fullName")
+        if (
+            not isinstance(role, str)
+            or role not in {"admin", "teacher", "student"}
+            or not isinstance(email, str)
+            or not isinstance(student_id, str)
+            or not isinstance(full_name, str)
+            or not full_name.strip()
+            or len(full_name.strip()) > 160
+        ):
+            return jsonify(message="Provide a valid role, name, email, and student ID."), 400
+
+        email = email.strip().lower()
+        student_id = student_id.strip()
+        full_name = full_name.strip()
+        if role in {"admin", "teacher"} and (
+            len(email) > 254
+            or not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email)
+        ):
+            return jsonify(message="Admin and instructor accounts require a valid email."), 400
+        if role == "student" and (
+            not student_id or len(student_id) > 80
+        ):
+            return jsonify(message="Student accounts require a student ID."), 400
+
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        target = db.execute(
+            "SELECT id, role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if target is None:
+            db.rollback()
+            return jsonify(message="Account not found."), 404
+        if target["id"] == g.user["id"] and role != target["role"]:
+            db.rollback()
+            return jsonify(message="You cannot change your own account role."), 400
+        if target["role"] == "admin" and role != "admin":
+            admin_count = db.execute(
+                "SELECT COUNT(*) FROM users WHERE lower(role) = 'admin'"
+            ).fetchone()[0]
+            if admin_count <= 1:
+                db.rollback()
+                return jsonify(message="The last administrator cannot be demoted."), 409
+
+        if role in {"admin", "teacher"}:
+            duplicate = db.execute(
+                """
+                SELECT 1 FROM users
+                WHERE id != ? AND lower(coalesce(username_or_email, '')) = ?
+                LIMIT 1
+                """,
+                (user_id, email),
+            ).fetchone()
+            if duplicate:
+                db.rollback()
+                return jsonify(message="Another account already uses that email."), 409
+            stored_email = email
+            stored_student_id = None
+        else:
+            duplicate = db.execute(
+                """
+                SELECT 1 FROM users
+                WHERE id != ? AND lower(role) = 'student'
+                  AND lower(coalesce(student_id, '')) = ?
+                LIMIT 1
+                """,
+                (user_id, student_id.lower()),
+            ).fetchone()
+            if duplicate:
+                db.rollback()
+                return jsonify(message="Another student account already uses that student ID."), 409
+            stored_email = None
+            stored_student_id = student_id
+
+        db.execute(
+            """
+            UPDATE users
+            SET role = ?, username_or_email = ?, student_id = ?, full_name = ?
+            WHERE id = ?
+            """,
+            (role, stored_email, stored_student_id, full_name, user_id),
+        )
+        if target["id"] != g.user["id"]:
+            db.execute("DELETE FROM active_sessions WHERE user_id = ?", (user_id,))
+        db.commit()
+        return jsonify(
+            user={
+                "id": user_id,
+                "role": role,
+                "email": stored_email or "",
+                "studentId": stored_student_id or "",
+                "fullName": full_name,
+            }
+        )
+
+    @app.delete("/api/admin/users/<int:user_id>")
+    @require_role("admin")
+    def delete_user(user_id):
+        db = get_db()
+        db.execute("BEGIN IMMEDIATE")
+        target = db.execute(
+            "SELECT id, role FROM users WHERE id = ?", (user_id,)
+        ).fetchone()
+        if target is None:
+            db.rollback()
+            return jsonify(message="Account not found."), 404
+        if target["id"] == g.user["id"]:
+            db.rollback()
+            return jsonify(message="You cannot delete your own account."), 400
+        if target["role"] == "admin":
+            admin_count = db.execute(
+                "SELECT COUNT(*) FROM users WHERE lower(role) = 'admin'"
+            ).fetchone()[0]
+            if admin_count <= 1:
+                db.rollback()
+                return jsonify(message="The last administrator cannot be deleted."), 409
+
+        db.execute(
+            "DELETE FROM grades WHERE student_user_id = ?", (user_id,)
+        )
+        db.execute(
+            "UPDATE grades SET updated_by = ? WHERE updated_by = ?",
+            (g.user["id"], user_id),
+        )
+        db.execute("DELETE FROM users WHERE id = ?", (user_id,))
+        db.commit()
+        return jsonify(ok=True)
 
     @app.put("/api/teacher/grades")
     @require_role("teacher", "admin")
@@ -1203,6 +1498,47 @@ def create_app(test_config=None):
         finally:
             db.close()
         print("Teacher account created.")
+
+    @app.cli.command("promote-admin")
+    @click.argument("email")
+    def promote_admin(email):
+        """Promote an existing instructor account and securely reset its password."""
+        normalized_email = email.strip().lower()
+        password = click.prompt(
+            "New admin password",
+            hide_input=True,
+            confirmation_prompt=True,
+        )
+        if len(password) < 8 or len(password) > 1024:
+            raise click.ClickException(
+                "Password must be between 8 and 1024 characters."
+            )
+        db = _connect_database(app.config["DATABASE"])
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            account = db.execute(
+                """
+                SELECT id, role FROM users
+                WHERE lower(coalesce(username_or_email, '')) = ?
+                """,
+                (normalized_email,),
+            ).fetchone()
+            if account is None or account["role"] not in {"teacher", "admin", "instructor"}:
+                db.rollback()
+                raise click.ClickException(
+                    "No existing instructor account uses that email."
+                )
+            db.execute(
+                "UPDATE users SET role = 'admin', password_hash = ? WHERE id = ?",
+                (hash_password(password), account["id"]),
+            )
+            db.execute(
+                "DELETE FROM active_sessions WHERE user_id = ?", (account["id"],)
+            )
+            db.commit()
+        finally:
+            db.close()
+        print("Administrator account updated. Sign in with the new password.")
 
     return app
 
