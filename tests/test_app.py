@@ -87,6 +87,15 @@ def test_home_page_sets_csrf_and_security_headers(client):
     assert 'id="admin-users-panel"' in html
     assert "Create Instructor Account" in html
     assert 'id="instructor-signup-form"' in html
+    assert html.count('data-password-confirmation>') == 3
+    assert html.count('class="password-toggle"') == 7
+    for confirmation_id in (
+        "acct-password-confirm",
+        "instructor-password-confirm",
+        "signup-instructor-password-confirm",
+    ):
+        assert f'id="{confirmation_id}" data-password-confirm' in html
+    assert "Passwords do not match." in html
     assert "An administrator must approve your request before you can sign in." in html
     assert "Pending Instructor Account Requests" in html
     assert html.index('id="admin-users-panel"') < html.index('id="view-student"')

@@ -52,6 +52,16 @@
     .field { margin-bottom: 14px; }
     .field label { display: block; font-weight: 600; font-size: 0.9rem; margin-bottom: 5px; }
     .field input[type="text"], .field input[type="password"], .select-input { width: 100%; padding: 9px 12px; border: 1px solid var(--border); border-radius: 7px; font-size: 0.95rem; color: var(--text); background: #ffffff; }
+    .password-input-wrap { position: relative; }
+    .password-input-wrap input { padding-right: 50px !important; }
+    .password-toggle { position: absolute; top: 50%; right: 4px; display: grid; width: 42px; height: 42px; place-items: center; transform: translateY(-50%); border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; }
+    .password-toggle:hover { background: #f1f5f9; color: var(--text); }
+    .password-toggle:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }
+    .password-toggle svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+    .password-toggle .eye-slash { display: none; }
+    .password-toggle[aria-pressed="true"] .eye-open { display: none; }
+    .password-toggle[aria-pressed="true"] .eye-slash { display: block; }
+    .password-error { display: block; margin-top: 5px; color: var(--danger); font-size: 0.82rem; }
     .field input:focus, .select-input:focus { outline: 2px solid rgba(29, 78, 216, 0.25); border-color: var(--primary); }
     .hint { display: block; font-size: 0.78rem; color: var(--muted); margin-top: 4px; }
     .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -241,19 +251,36 @@
       <div class="teacher-grid">
         <section class="card">
           <h2>Manage Accounts</h2>
-          <form id="student-account-form" class="stack-form">
+          <form id="student-account-form" class="stack-form" data-password-confirmation>
             <h3>Create / Update Student Account</h3>
             <div class="field"><label for="acct-student-id">Student ID</label><input type="text" id="acct-student-id" placeholder="e.g., 2026-00102" required /></div>
             <div class="field"><label for="acct-full-name">Full Name</label><input type="text" id="acct-full-name" placeholder="e.g., Maria Santos" required /></div>
             <div class="field"><label for="acct-section">Section</label><select id="acct-section" class="select-input"><option value="">Select Section</option></select></div>
-            <div class="field"><label for="acct-password">Initial Password</label><input type="password" id="acct-password" placeholder="At least 8 characters" required /></div>
+            <div class="field">
+              <label for="acct-password">Initial Password</label>
+              <div class="password-input-wrap"><input type="password" id="acct-password" data-password-primary autocomplete="new-password" minlength="8" maxlength="1024" placeholder="At least 8 characters" required /><button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-slash" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a14.8 14.8 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4-.8"></path></svg></button></div>
+            </div>
+            <div class="field">
+              <label for="acct-password-confirm">Confirm Password</label>
+              <div class="password-input-wrap"><input type="password" id="acct-password-confirm" data-password-confirm autocomplete="new-password" minlength="8" maxlength="1024" required /><button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-slash" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a14.8 14.8 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4-.8"></path></svg></button></div>
+              <small class="password-error hidden" data-password-mismatch role="alert"></small>
+            </div>
             <button type="submit" class="btn btn-primary">Save Student Account</button>
           </form>
-          <form id="instructor-account-form" class="stack-form compact-block hidden" style="margin-top: 20px;">
+          <form id="instructor-account-form" class="stack-form compact-block hidden" style="margin-top: 20px;" data-password-confirmation>
             <h3>Create Instructor Account</h3>
             <div class="field"><label for="instructor-email">Instructor Email</label><input type="email" id="instructor-email" autocomplete="email" required /></div>
             <div class="field"><label for="instructor-full-name">Full Name</label><input type="text" id="instructor-full-name" autocomplete="name" required /></div>
-            <div class="field"><label for="instructor-password">Initial Password</label><input type="password" id="instructor-password" autocomplete="new-password" minlength="8" maxlength="1024" required /><small class="hint">At least 8 characters.</small></div>
+            <div class="field">
+              <label for="instructor-password">Initial Password</label>
+              <div class="password-input-wrap"><input type="password" id="instructor-password" data-password-primary autocomplete="new-password" minlength="8" maxlength="1024" required /><button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-slash" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a14.8 14.8 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4-.8"></path></svg></button></div>
+              <small class="hint">At least 8 characters.</small>
+            </div>
+            <div class="field">
+              <label for="instructor-password-confirm">Confirm Password</label>
+              <div class="password-input-wrap"><input type="password" id="instructor-password-confirm" data-password-confirm autocomplete="new-password" minlength="8" maxlength="1024" required /><button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-slash" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a14.8 14.8 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4-.8"></path></svg></button></div>
+              <small class="password-error hidden" data-password-mismatch role="alert"></small>
+            </div>
             <div id="instructor-feedback" class="feedback-msg hidden" role="status" aria-live="polite"></div>
             <button type="submit" class="btn btn-outline">Create Instructor Account</button>
           </form>
@@ -416,18 +443,27 @@
         </div>
         <div class="field">
           <label for="login-password">Password</label>
-          <input type="password" id="login-password" placeholder="Enter password" required />
+          <div class="password-input-wrap"><input type="password" id="login-password" autocomplete="current-password" placeholder="Enter password" required /><button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-slash" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a14.8 14.8 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4-.8"></path></svg></button></div>
         </div>
         <div id="login-error-box" class="error-box hidden" role="alert"></div>
         <button type="submit" class="btn btn-primary">Sign In</button>
       </form>
       <button type="button" id="open-instructor-signup-btn" class="btn btn-outline" style="width: 100%; margin-top: 12px;">Request Instructor Account</button>
-      <form id="instructor-signup-form" class="stack-form hidden">
+      <form id="instructor-signup-form" class="stack-form hidden" data-password-confirmation>
         <h2>Request an Instructor Account</h2>
         <p class="login-intro">An administrator must approve your request before you can sign in.</p>
         <div class="field"><label for="signup-instructor-name">Full Name</label><input type="text" id="signup-instructor-name" autocomplete="name" maxlength="160" required /></div>
         <div class="field"><label for="signup-instructor-email">Email</label><input type="email" id="signup-instructor-email" autocomplete="email" maxlength="254" required /></div>
-        <div class="field"><label for="signup-instructor-password">Password</label><input type="password" id="signup-instructor-password" autocomplete="new-password" minlength="8" maxlength="1024" required /><small class="hint">At least 8 characters.</small></div>
+        <div class="field">
+          <label for="signup-instructor-password">Password</label>
+          <div class="password-input-wrap"><input type="password" id="signup-instructor-password" data-password-primary autocomplete="new-password" minlength="8" maxlength="1024" required /><button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-slash" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a14.8 14.8 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4-.8"></path></svg></button></div>
+          <small class="hint">At least 8 characters.</small>
+        </div>
+        <div class="field">
+          <label for="signup-instructor-password-confirm">Confirm Password</label>
+          <div class="password-input-wrap"><input type="password" id="signup-instructor-password-confirm" data-password-confirm autocomplete="new-password" minlength="8" maxlength="1024" required /><button type="button" class="password-toggle" aria-label="Show password" aria-pressed="false"><svg class="eye-open" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"></path><circle cx="12" cy="12" r="3"></circle></svg><svg class="eye-slash" viewBox="0 0 24 24" aria-hidden="true"><path d="m3 3 18 18"></path><path d="M10.6 10.6a2 2 0 0 0 2.8 2.8"></path><path d="M9.9 5.2A10.7 10.7 0 0 1 12 5c6.5 0 10 7 10 7a14.8 14.8 0 0 1-3.1 3.8"></path><path d="M6.2 6.2C3.5 8.1 2 12 2 12s3.5 7 10 7a10.7 10.7 0 0 0 4-.8"></path></svg></button></div>
+          <small class="password-error hidden" data-password-mismatch role="alert"></small>
+        </div>
         <div id="instructor-signup-feedback" class="feedback-msg hidden" role="status" aria-live="polite"></div>
         <button type="submit" class="btn btn-primary">Submit Account Request</button>
         <button type="button" id="cancel-instructor-signup-btn" class="btn btn-outline" style="margin-top: 8px;">Back to Sign In</button>
@@ -885,7 +921,52 @@
       if (isOpen) document.getElementById("signup-instructor-name").focus();
     }
 
+    function validatePasswordConfirmation(form) {
+      const password = form.querySelector("[data-password-primary]");
+      const confirmation = form.querySelector("[data-password-confirm]");
+      const error = form.querySelector("[data-password-mismatch]");
+      const matches = password.value === confirmation.value;
+      error.textContent = matches ? "" : "Passwords do not match.";
+      error.classList.toggle("hidden", matches);
+      confirmation.setAttribute("aria-invalid", matches ? "false" : "true");
+      return matches;
+    }
+
     document.addEventListener("DOMContentLoaded", async () => {
+      document.querySelectorAll(".password-toggle").forEach((button) => {
+        button.addEventListener("click", () => {
+          const input = button.closest(".password-input-wrap").querySelector("input");
+          const isVisible = input.type === "password";
+          input.type = isVisible ? "text" : "password";
+          button.setAttribute("aria-pressed", String(isVisible));
+          button.setAttribute("aria-label", isVisible ? "Hide password" : "Show password");
+        });
+      });
+      document.querySelectorAll("form").forEach((form) => {
+        form.addEventListener("reset", () => {
+          form.querySelectorAll(".password-toggle[aria-pressed='true']").forEach((button) => {
+            const input = button.closest(".password-input-wrap").querySelector("input");
+            input.type = "password";
+            button.setAttribute("aria-pressed", "false");
+            button.setAttribute("aria-label", "Show password");
+          });
+          const error = form.querySelector("[data-password-mismatch]");
+          if (error) {
+            error.textContent = "";
+            error.classList.add("hidden");
+            form.querySelector("[data-password-confirm]").setAttribute("aria-invalid", "false");
+          }
+        });
+      });
+      document.querySelectorAll("form[data-password-confirmation]").forEach((form) => {
+        form.querySelectorAll("[data-password-primary], [data-password-confirm]").forEach((input) => {
+          input.addEventListener("input", () => {
+            const error = form.querySelector("[data-password-mismatch]");
+            if (!error.classList.contains("hidden")) validatePasswordConfirmation(form);
+          });
+        });
+      });
+
       const welcomeScreen = document.getElementById("welcome-screen");
       const appInterface = document.getElementById("app-interface");
       document.getElementById("enter-app-btn").addEventListener("click", () => {
@@ -943,6 +1024,7 @@
 
       document.getElementById("instructor-signup-form").addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (!validatePasswordConfirmation(e.currentTarget)) return;
         const feedback = document.getElementById("instructor-signup-feedback");
         try {
           const result = await apiRequest("/api/auth/instructor-signup", {
@@ -995,6 +1077,7 @@
 
       document.getElementById("student-account-form").addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (!validatePasswordConfirmation(e.currentTarget)) return;
         const fb = document.getElementById("teacher-feedback");
         try {
           await apiRequest("/api/teacher/students", {
@@ -1015,6 +1098,7 @@
 
       document.getElementById("instructor-account-form").addEventListener("submit", async (e) => {
         e.preventDefault();
+        if (!validatePasswordConfirmation(e.currentTarget)) return;
         const fb = document.getElementById("instructor-feedback");
         try {
           const account = await apiRequest("/api/teacher/instructors", {
